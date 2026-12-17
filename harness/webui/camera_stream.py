@@ -1,0 +1,158 @@
+"""常开的摄像头读取线程：预览和发给 LLM 的图像共用同一个设备句柄。
+
+之前的 capture_frame_b64 每次调用都重新打开/关闭摄像头（还要丢 10 帧等曝光）。
+前端要实时预览，所以这里只打开一次，后台线程持续读帧，保存最新一帧 JPEG。
+预览（MJPEG）和发给 LLM 的图都从这一帧取，不会互相抢设备。
+"""
+from __future__ import annotations
+
+import base64
+import threading
+import time
+
+from harness.camera import CameraError, _to_index, camera_device
+
+
+class CameraStream:
+    def __init__(self, device: str | None = None, width: int = 640, height: int = 480, quality: int = 80):
+        self.device = device or camera_device()
+        self.width = width
+        self.height = height
+        self.quality = quality
+        self._lock = threading.Lock()
+        self._jpeg: bytes | None = None
+        self._seq = 0
+        self._mean: float | None = None
+        self._last_frame_t = 0.0
+        self._error: str | None = None
+        self._privacy: bool | None = None
+        self._privacy_t = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ---- 生命周期 ----
+    def start(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="camera-stream", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=3)
+
+    # ---- 后台线程 ----
+    def _run(self):
+        from harness.camera import _opencv_backend
+        try:
+            cv2, backend = _opencv_backend()
+        except CameraError as e:
+            with self._lock:
+                self._error = str(e)
+            return
+        try:
+            idx = _to_index(self.device)
+        except CameraError as e:
+            with self._lock:
+                self._error = str(e)
+            return
+        while not self._stop.is_set():
+            cap = cv2.VideoCapture(idx, backend)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(idx)
+            if not cap.isOpened():
+                with self._lock:
+                    self._error = f"打不开摄像头 {self.device}（是否被其它程序占用？）"
+                    self._jpeg = None
+                self._stop.wait(2.0)
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            warmup = 10  # 丢掉前几帧，等自动曝光稳定
+            fails = 0
+            try:
+                while not self._stop.is_set():
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        fails += 1
+                        if fails > 30:
+                            with self._lock:
+                                self._error = "读取摄像头画面失败，正在重试"
+                            break
+                        time.sleep(0.05)
+                        continue
+                    fails = 0
+                    if warmup > 0:
+                        warmup -= 1
+                        continue
+                    mean = float(frame.mean())
+                    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
+                    if not ok:
+                        continue
+                    with self._lock:
+                        self._jpeg = buf.tobytes()
+                        self._seq += 1
+                        self._mean = mean
+                        self._last_frame_t = time.time()
+                        self._error = None
+            finally:
+                cap.release()
+            if not self._stop.is_set():
+                self._stop.wait(1.0)
+
+    # ---- 隐私开关（UVC privacy 控制，只读）----
+    def _read_privacy(self) -> bool | None:
+        now = time.time()
+        if now - self._privacy_t < 3.0:
+            return self._privacy
+        self._privacy_t = now
+        import subprocess
+        try:
+            out = subprocess.run(["v4l2-ctl", "-d", str(self.device), "--get-ctrl", "privacy"],
+                                 capture_output=True, text=True, timeout=2).stdout
+            val = out.strip().split(":")[-1].strip()
+            self._privacy = (val == "1") if val in ("0", "1") else None
+        except Exception:  # noqa: BLE001
+            self._privacy = None
+        return self._privacy
+
+    # ---- 对外 ----
+    def latest_jpeg(self) -> tuple[bytes | None, int]:
+        with self._lock:
+            return self._jpeg, self._seq
+
+    def latest_b64(self, max_age_s: float = 2.0) -> str:
+        """给 LLM 用的最新一帧（base64 JPEG）。没有可用画面时抛 CameraError。"""
+        with self._lock:
+            jpeg, t, err = self._jpeg, self._last_frame_t, self._error
+        if jpeg is None:
+            raise CameraError(err or "摄像头还没有画面")
+        if time.time() - t > max_age_s:
+            raise CameraError("摄像头画面已停止更新")
+        return base64.b64encode(jpeg).decode()
+
+    def status(self) -> dict:
+        with self._lock:
+            has = self._jpeg is not None
+            mean = self._mean
+            err = self._error
+            age = time.time() - self._last_frame_t if self._last_frame_t else None
+        privacy = self._read_privacy()
+        black = bool(has and mean is not None and mean < 3.0)
+        hint = None
+        if black and privacy:
+            hint = "画面全黑：摄像头的隐私开关（电子挡板）是打开的，请按键盘上的摄像头开关或检查物理挡板"
+        elif black:
+            hint = "画面全黑：可能镜头被挡住，或环境太暗"
+        return {
+            "device": self.device,
+            "ok": has and not err and (age is None or age < 3.0),
+            "error": err,
+            "brightness": None if mean is None else round(mean, 1),
+            "black": black,
+            "privacy": privacy,
+            "hint": hint,
+        }

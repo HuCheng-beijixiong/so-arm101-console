@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.png">
+<title>SO-ARM101 控制台</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">🦾</span>
+    <span class="title">SO-ARM101 控制台</span>
+  </div>
+  <div class="badges">
+    <span id="modeBadge" class="badge mock">模拟机械臂</span>
+    <span id="llmBadge" class="badge llm">模型：…</span>
+    <span id="busyBadge" class="badge busy hidden"></span>
+  </div>
+  <div class="top-actions">
+    <button id="apiBtn" class="btn ghost" title="设置大模型接口地址、模型名和 API key">⚙ API 设置</button>
+    <button id="stopBtn" class="btn stop" title="停止后续动作，保持当前位置（等价于命令行里的 Ctrl-C）">■ 停止</button>
+    <button id="quitBtn" class="btn ghost" title="关闭控制台">退出</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左栏：摄像头 + 关节 + 模式 -->
+  <section class="left">
+    <div class="card">
+      <div class="card-head">
+        <h2>摄像头</h2>
+        <label class="switch"><input type="checkbox" id="camToggle"><span></span><em id="camToggleLabel">开</em></label>
+      </div>
+      <div class="cam-box">
+        <img id="camImg" alt="摄像头画面">
+        <div id="camMsg" class="cam-msg">摄像头未开启</div>
+      </div>
+      <div id="camHint" class="hint"></div>
+      <div id="camDevice" class="muted small"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>关节角度</h2><span class="muted small">度 · 夹爪 0–100</span></div>
+      <table class="joints" id="jointTable"><tbody></tbody></table>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>机械臂模式</h2></div>
+      <div class="mode-switch">
+        <button id="mockModeBtn" class="seg active">模拟机械臂</button>
+        <button id="realModeBtn" class="seg">真机</button>
+      </div>
+      <p class="muted small" id="modeDesc">模拟模式：只在电脑里计算，不会连接真机。</p>
+      <button id="homeBtn" class="btn home">⟲ 回起点</button>
+    </div>
+  </section>
+
+  <!-- 中栏：对话 -->
+  <section class="center card">
+    <div class="card-head"><h2>对话</h2><span class="muted small">输入中文指令，回车发送</span></div>
+    <div id="chat" class="chat"></div>
+    <form id="chatForm" class="chat-input">
+      <input id="chatText" type="text" autocomplete="off" placeholder="例如：把手臂稍微抬起来一点，然后回到起点">
+      <button type="submit" id="sendBtn" class="btn primary">发送</button>
+    </form>
+  </section>
+
+  <!-- 右栏：计划 -->
+  <section class="right card">
+    <div class="card-head"><h2>动作计划</h2><span id="planState" class="muted small">暂无</span></div>
+    <div id="planBox" class="plan-box">
+      <div class="empty">大模型给出计划后会显示在这里。<br>执行前需要你点“执行”确认。</div>
+    </div>
+    <div id="planActions" class="plan-actions hidden">
+      <button id="execBtn" class="btn exec">▶ 执行</button>
+      <button id="cancelBtn" class="btn cancel">✕ 取消</button>
+    </div>
+  </section>
+</main>
+
+<!-- 真机二次确认 -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <h3 id="modalTitle">切换到真机？</h3>
+    <p id="modalText"></p>
+    <div class="modal-actions">
+      <button id="modalCancel" class="btn cancel">取消</button>
+      <button id="modalOk" class="btn danger">继续</button>
+    </div>
+  </div>
+</div>
+
+<!-- API 设置 -->
+<div id="apiModal" class="modal hidden">
+  <div class="modal-box api-box">
+    <div class="api-head">
+      <h3>API 设置</h3>
+      <button id="apiClose" class="icon-btn" title="关闭">✕</button>
+    </div>
+    <p class="muted small api-desc">选择大模型接口。保存后写入 <code>harness/.env</code>，<br>下一条指令就用新配置，不用重启。</p>
+    <div class="presets">
+      <span class="muted small">常用预设：</span>
+      <span id="presetBtns"></span>
+    </div>
+    <label class="field">
+      <span>接口地址 <code>LLM_BASE_URL</code></span>
+      <input id="apiBase" type="text" autocomplete="off" spellcheck="false" placeholder="例如 https://api.deepseek.com">
+    </label>
+    <label class="field">
+      <span>模型名 <code>LLM_MODEL</code></span>
+      <input id="apiModel" type="text" autocomplete="off" spellcheck="false" placeholder="例如 deepseek-flash">
+    </label>
+    <label class="field">
+      <span>API key <code>LLM_API_KEY</code> <em id="apiKeyHint" class="muted"></em></span>
+      <div class="key-row">
+        <input id="apiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="留空表示不修改已保存的 key">
+        <button id="apiKeyShow" type="button" class="btn small-btn" title="显示/隐藏刚输入的 key">显示</button>
+      </div>
+    </label>
+    <div id="apiResult" class="api-result hidden"></div>
+    <div class="modal-actions api-actions">
+      <button id="apiTest" class="btn">测试连接</button>
+      <span class="spacer"></span>
+      <button id="apiCancel" class="btn cancel">取消</button>
+      <button id="apiSave" class="btn primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+#!/bin/bash
+export SO_ARM101_PACKAGED=1
+export PYTHONPATH="/opt/so-arm101-console"
+exec "/opt/so-arm101-console/venv/bin/python" -m harness.webui.server --app "$@"

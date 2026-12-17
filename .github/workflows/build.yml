@@ -1,0 +1,85 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y python3-venv
+      - name: Unit tests
+        run: python -m pip install -r requirements.txt && python -m pytest -q harness/tests || python -m unittest discover -s harness/tests -t .
+      - name: Build .deb
+        run: bash packaging/build-deb.sh dist
+      - name: Test .deb contents
+        run: |
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb | grep -Ev 'site-packages' || true
+          if dpkg-deb -c dist/*.deb | grep -E '/\.env$|/logs/|\.bak'; then echo "secret/log file found"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: so-arm101-console-deb
+          path: dist/*.deb
+
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build .exe
+        run: pyinstaller --noconfirm packaging/windows/so-arm101-console.spec
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\SO-ARM101-Console.exe -ArgumentList '--no-browser','--mock-llm','--no-camera' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/api/status; if ($r.StatusCode -eq 200) { $ok = $true; Write-Output $r.Content; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -Name 'SO-ARM101-Console' -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { throw "smoke test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SO-ARM101-Console-exe
+          path: dist/SO-ARM101-Console.exe
+
+  release:
+    needs: [deb, exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        run: cd artifacts && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l
+      - name: Publish release v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd artifacts
+          if gh release view v0.1.0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v0.1.0 -R "$GITHUB_REPOSITORY" --clobber *
+          else
+            gh release create v0.1.0 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SO-ARM101 Console v0.1.0" --notes "Ubuntu .deb and Windows .exe installers." *
+          fi

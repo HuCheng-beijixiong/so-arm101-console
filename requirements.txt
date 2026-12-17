@@ -1,0 +1,8 @@
+# Runtime dependencies for the SO-ARM101 console (simulated mode).
+# Real-arm mode additionally needs lerobot + torch (optional, lazy-imported).
+numpy>=1.24
+opencv-python-headless>=4.8
+# Optional desktop window (falls back to system browser)
+# pywebview>=4.0
+# Optional Linux FK acceleration (no Windows wheels — do not require on Windows)
+# placo>=0.9.6

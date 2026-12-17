@@ -1,0 +1,12 @@
+Package: so-arm101-console
+Version: 0.1.0
+Section: science
+Priority: optional
+Architecture: amd64
+Installed-Size: 259528
+Depends: python3 (>= 3.10), python3-venv
+Maintainer: SO-ARM101 Console Packagers <noreply@example.com>
+Description: SO-ARM101 LLM harness desktop console
+ Local desktop console for the SO-ARM101 follower arm.
+ Starts in simulated mode on 127.0.0.1; real-arm mode is optional
+ and requires lerobot (not bundled).

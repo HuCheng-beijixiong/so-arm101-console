@@ -1,0 +1,13 @@
+.env
+*.env
+!.env.example
+harness/logs/
+logs/
+*.log
+*.bak*
+__pycache__/
+*.pyc
+dist/
+build/
+venv/
+.venv/
