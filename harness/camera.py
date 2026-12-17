@@ -47,6 +47,16 @@ def _opencv_backend():
     return cv2, cv2.CAP_V4L2
 
 
+
+def open_error_text(device) -> str:
+    """打不开摄像头时给用户看的提示：区分“设备不存在”和“被占用/无权限”。"""
+    import os
+    dev = str(device)
+    if dev.startswith("/dev/") and not os.path.exists(dev):
+        return f"没找到摄像头 {dev}（没插上，或设备号不对；可在配置文件 .env 里改 CAMERA_DEVICE）"
+    return f"打不开摄像头 {dev}（是否被其它程序占用，或没有权限？）"
+
+
 def capture_frame_b64(device=None, width: int = 640, height: int = 480, quality: int = 80,
                       warmup: int = 10) -> str:
     """抓一帧，返回 JPEG 的 base64 字符串（不含 data: 前缀）。"""
@@ -60,7 +70,7 @@ def capture_frame_b64(device=None, width: int = 640, height: int = 480, quality:
             cap.release()
             cap = cv2.VideoCapture(idx)
         if not cap.isOpened():
-            raise CameraError(f"打不开摄像头 {device}（是否被其它程序占用？）")
+            raise CameraError(open_error_text(device))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
         for _ in range(warmup):

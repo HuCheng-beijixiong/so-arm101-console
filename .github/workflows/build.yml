@@ -20,14 +20,31 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y python3-venv
       - name: Unit tests
-        run: python -m pip install -r requirements.txt && python -m pytest -q harness/tests || python -m unittest discover -s harness/tests -t .
+        run: python -m pip install -r requirements.txt && python -m unittest discover -s harness/tests -t . -v
       - name: Build .deb
         run: bash packaging/build-deb.sh dist
       - name: Test .deb contents
         run: |
           dpkg-deb -I dist/*.deb
-          dpkg-deb -c dist/*.deb | grep -Ev 'site-packages' || true
-          if dpkg-deb -c dist/*.deb | grep -E '/\.env$|/logs/|\.bak'; then echo "secret/log file found"; exit 1; fi
+          dpkg-deb -c dist/*.deb
+          if dpkg-deb -c dist/*.deb | grep -E '/\.env$|/logs/|\.bak|\.log$|__pycache__|/venv/'; then echo "forbidden file found"; exit 1; fi
+      - name: Install .deb with the system Python (Ubuntu 22.04 = 3.10) and smoke test
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          /opt/so-arm101-console/venv/bin/python -c "import sys, numpy, cv2; print(sys.version, numpy.__version__, cv2.__version__)"
+          so-arm101-console --no-browser --mock-llm --no-camera > server.log 2>&1 &
+          ok=0
+          for i in $(seq 1 30); do
+            sleep 1
+            if curl -fsS http://127.0.0.1:8765/api/status; then ok=1; break; fi
+          done
+          curl -fsS http://127.0.0.1:8765/ | grep -q "<html" || ok=0
+          curl -fsS -X POST http://127.0.0.1:8765/api/quit || true
+          sleep 1
+          cat server.log
+          test "$ok" = 1
+          sudo apt-get remove -y so-arm101-console
+          test ! -e /opt/so-arm101-console/venv
       - uses: actions/upload-artifact@v4
         with:
           name: so-arm101-console-deb
@@ -43,7 +60,7 @@ jobs:
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pillow
       - name: Build .exe
         run: pyinstaller --noconfirm packaging/windows/so-arm101-console.spec
       - name: Smoke test
@@ -65,6 +82,7 @@ jobs:
 
   release:
     needs: [deb, exe]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -73,13 +91,15 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd artifacts && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l
-      - name: Publish release v0.1.0
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           cd artifacts
-          if gh release view v0.1.0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload v0.1.0 -R "$GITHUB_REPOSITORY" --clobber *
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber *
           else
-            gh release create v0.1.0 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SO-ARM101 Console v0.1.0" --notes "Ubuntu .deb and Windows .exe installers." *
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "SO-ARM101 Console $TAG" \
+              --notes "Ubuntu/Debian .deb (Python 3.10–3.14, amd64) and Windows .exe. Starts in simulated-arm mode on 127.0.0.1:8765." *
           fi

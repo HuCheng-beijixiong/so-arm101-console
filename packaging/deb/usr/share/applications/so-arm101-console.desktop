@@ -6,5 +6,5 @@ Comment=LLM harness console for the SO-ARM101 arm (simulated by default)
 Exec=so-arm101-console
 Icon=so-arm101-console
 Terminal=false
-Categories=Utility;Science;Education;
+Categories=Science;Robotics;
 StartupNotify=true

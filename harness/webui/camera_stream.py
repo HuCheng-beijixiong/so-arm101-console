@@ -10,7 +10,7 @@ import base64
 import threading
 import time
 
-from harness.camera import CameraError, _to_index, camera_device
+from harness.camera import CameraError, _to_index, camera_device, open_error_text
 
 
 class CameraStream:
@@ -65,7 +65,7 @@ class CameraStream:
                 cap = cv2.VideoCapture(idx)
             if not cap.isOpened():
                 with self._lock:
-                    self._error = f"打不开摄像头 {self.device}（是否被其它程序占用？）"
+                    self._error = open_error_text(self.device)
                     self._jpeg = None
                 self._stop.wait(2.0)
                 continue

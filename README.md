@@ -1,28 +1,48 @@
 # SO-ARM101 Console
 
-SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本地服务 127.0.0.1:8765）。
+SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本地服务 127.0.0.1:8765，只监听本机）。
+Local desktop console for the SO-ARM101 arm. Starts in simulated-arm mode; the UI is served on 127.0.0.1 only.
 
 ## 安装包 / Installers
 
-- Ubuntu: `so-arm101-console_0.1.0_amd64.deb` → `sudo apt install ./so-arm101-console_0.1.0_amd64.deb`，然后在应用菜单打开 “SO-ARM101 Console”。
-- Windows: `SO-ARM101-Console.exe`，双击运行。
+到本仓库的 [Releases](https://github.com/HuCheng-beijixiong/so-arm101-console/releases/latest) 下载：
 
-安装包可在本仓库的 **Releases** 或 **Actions** 运行结果的 Artifacts 中下载。
+- **Ubuntu / Debian (amd64，Python 3.10–3.14，如 Ubuntu 22.04 / 24.04)**：
+  `so-arm101-console_<版本>_amd64.deb`
+  ```bash
+  sudo apt install ./so-arm101-console_*_amd64.deb
+  ```
+  然后在应用菜单打开 “SO-ARM101 Console”，或在终端运行 `so-arm101-console`。
+  安装时会用本机的 python3 在 /opt/so-arm101-console/venv 里建运行环境（依赖包已随安装包离线附带）。
+- **Windows 10/11 (x64)**：`SO-ARM101-Console.exe`，双击运行（首次运行 SmartScreen 可能提示“未知发布者”，点“仍要运行”）。
+
+每个 Release 都附带 `SHA256SUMS.txt` 用于校验。
 
 ## 从源码运行
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-python -m harness
+python -m harness            # 打开界面
+python -m harness --mock-llm # 不调用大模型，用内置假计划试玩
 ```
 
-API key 配置：复制 `harness/.env.example` 为 `harness/.env`（源码模式）或放到
-`~/.config/so-arm101-console/.env`（Linux 安装版）/ `%APPDATA%\SO-ARM101-Console\.env`（Windows）。
+## API key 配置
+
+在界面的 “API 设置” 里填写即可（保存到本机，不会上传）。也可以手动复制 `harness/.env.example`：
+
+- 源码模式：`harness/.env`
+- Linux 安装版：`~/.config/so-arm101-console/.env`
+- Windows：`%APPDATA%SO-ARM101-Console.env`
+
 **不要提交真实的 .env。**
+
+## 真机模式
+
+默认是模拟机械臂，不会动真机。真机模式需要另外安装 [lerobot](https://github.com/huggingface/lerobot)（未打包进安装包），串口默认 Linux `/dev/ttyACM0`、Windows `COM3`，可用 `SO_ARM101_PORT` 覆盖。
 
 ## 重新打包
 
-- `.deb`: `bash packaging/build-deb.sh` (Ubuntu, 需要 python3-venv, rsync, dpkg-deb)
-- `.exe`: `pip install pyinstaller && pyinstaller packaging/windows/so-arm101-console.spec` (Windows)
-- 或在 GitHub Actions 手动运行 “Build installers”。
+- `.deb`：`bash packaging/build-deb.sh`（Debian/Ubuntu，需要 python3-pip、dpkg-deb）
+- `.exe`：`pip install pyinstaller pillow && pyinstaller packaging/windows/so-arm101-console.spec`（Windows）
+- 推送 `v*` 标签会自动触发 GitHub Actions 构建并发布 Release。

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -e
+# The venv is created by postinst, so dpkg does not track it; remove it here.
+case "$1" in
+  remove|upgrade|deconfigure)
+    rm -rf /opt/so-arm101-console/venv
+    find /opt/so-arm101-console -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+    ;;
+esac
+exit 0

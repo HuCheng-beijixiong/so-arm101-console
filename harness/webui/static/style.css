@@ -65,6 +65,7 @@ body {
 
 .cam-box { position: relative; background: #0b0f17; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
 .cam-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-box img:not([src]) { visibility: hidden; }  /* 没有画面时不显示破图标 */
 .cam-msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #cbd5e1; font-size: 14px; text-align: center; padding: 10px;

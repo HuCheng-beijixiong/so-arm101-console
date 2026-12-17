@@ -1,5 +1,20 @@
 #!/bin/bash
 set -e
+APP=/opt/so-arm101-console
+
+if [ "$1" = "configure" ]; then
+  # Build the runtime venv with THIS machine's python3 (offline wheels first, PyPI as fallback).
+  rm -rf "$APP/venv"
+  /usr/bin/python3 -m venv "$APP/venv"
+  if ! "$APP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -q \
+        --no-index --find-links "$APP/wheels" -r "$APP/requirements.txt"; then
+    echo "so-arm101-console: offline wheels do not match $(/usr/bin/python3 -V 2>&1); trying PyPI..." >&2
+    "$APP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -q \
+        -r "$APP/requirements.txt"
+  fi
+  "$APP/venv/bin/python" -c "import numpy, cv2" >/dev/null
+fi
+
 # Refresh icon cache when available
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
@@ -7,3 +22,4 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q /usr/share/icons/hicolor || true
 fi
+exit 0

@@ -1,0 +1,9 @@
+#!/bin/bash
+set -e
+case "$1" in
+  remove|purge)
+    rm -rf /opt/so-arm101-console/venv
+    rmdir /opt/so-arm101-console 2>/dev/null || true
+    ;;
+esac
+exit 0

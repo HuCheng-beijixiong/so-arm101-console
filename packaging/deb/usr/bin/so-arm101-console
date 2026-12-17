@@ -1,4 +1,10 @@
 #!/bin/bash
 export SO_ARM101_PACKAGED=1
 export PYTHONPATH="/opt/so-arm101-console"
-exec "/opt/so-arm101-console/venv/bin/python" -m harness.webui.server --app "$@"
+PY="/opt/so-arm101-console/venv/bin/python"
+if [ ! -x "$PY" ] || ! "$PY" -c "import numpy, cv2" >/dev/null 2>&1; then
+  echo "so-arm101-console: runtime environment is missing or broken." >&2
+  echo "Repair it with:  sudo dpkg-reconfigure so-arm101-console" >&2
+  exit 1
+fi
+exec "$PY" -m harness.webui.server --app "$@"
