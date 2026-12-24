@@ -44,6 +44,12 @@ python -m harness --mock-llm # 不调用大模型，用内置假计划试玩
 - Linux：`/dev/video2`、`/dev/v4l/by-id/...` 或数字 `2`
 - Windows：数字索引，例如 `0`
 
+## 九点手眼标定
+
+固定桌面摄像头完成 9 点标定后，控制台会用单应矩阵把画面像素 `(u, v)` 换成桌面坐标 `(x_cm, y_cm)`。仓库里带了当前机器的默认标定（640×480，RMS 约 9.71 mm）。界面左侧可以查看末端 XYZ、粘贴新的 `calibrate_tool` 结果，并测试像素到 XY 的换算。导入后的文件写在配置目录的 `hand_eye.json`。
+
+对画面里的物体，让大模型输出 `move_to_pixel`（像素 u/v）；已知桌面坐标时用 `move_to_xyz`。原有的 `move_ee` / `move_ee_to` 等动作保持不变。
+
 ## 真机模式
 
 默认是模拟机械臂，不会动真机。真机模式需要另外安装 [lerobot](https://github.com/huggingface/lerobot)（未打包进安装包），串口默认 Linux `/dev/ttyACM0`、Windows `COM3`，可用 `SO_ARM101_PORT` 覆盖。

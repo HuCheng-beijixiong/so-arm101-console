@@ -26,11 +26,17 @@ from harness.camera import (
     persist_camera_settings,
 )
 from harness.config import JOINTS, HarnessConfig
+from harness.hand_eye import (
+    HandEyeError,
+    calibration_status,
+    import_calibration,
+    jpeg_size,
+)
 from harness.llm_client import LLMClient, LLMError, load_dotenv
 from harness.main import log_event
 from harness.mock_llm import MockLLM
 from harness.paths import default_serial_port, ensure_user_dirs
-from harness.protocol import SYSTEM_PROMPT, build_request, request_to_text
+from harness.protocol import build_request, build_system_prompt, ee_position_cm, request_to_text
 from harness.robot import MockRobot
 from harness.validator import ValidationError, validate_plan
 from harness.kinematics import DIRECTION_LABELS
@@ -48,6 +54,8 @@ TYPE_LABELS = {
     "move_absolute": "绝对移动",
     "move_ee": "方向移动",
     "move_ee_to": "移动到目标点",
+    "move_to_xyz": "移动到坐标",
+    "move_to_pixel": "移到像素目标",
     "gripper": "夹爪",
     "wait": "等待",
     "return_to_start": "回到起点",
@@ -206,25 +214,30 @@ class Controller:
         state = robot.get_state()
         image = None
         image_note = None
+        image_size = None
         if self.camera_enabled:
             try:
                 image = self.camera.latest_b64()
+                image_size = self.camera.latest_size()
+                if image_size is None and image:
+                    import base64
+                    image_size = jpeg_size(base64.b64decode(image))
             except CameraError as e:
                 image_note = f"摄像头：{e}（本次不带图像）"
         if image_note:
             self._add_msg("system", image_note)
-        req = build_request(text, state, robot.start_pose, self.cfg, image)
+        req = build_request(text, state, robot.start_pose, self.cfg, image, image_size)
         rec = {"source": "webui", "instruction": text, "request": req,
                "image_bytes": len(image) if image else 0, "dry_run": self.mode == "mock"}
         try:
-            raw = self.llm.chat(SYSTEM_PROMPT, request_to_text(req), image)
+            raw = self.llm.chat(build_system_prompt(req), request_to_text(req), image)
         except LLMError as e:
             self._add_msg("error", f"大模型请求失败：{e}")
             log_event({**rec, "error": f"llm: {e}"})
             return
         rec["raw_response"] = raw
         try:
-            plan = validate_plan(raw, self.cfg, state, robot.start_pose)
+            plan = validate_plan(raw, self.cfg, state, robot.start_pose, image_size=image_size)
         except ValidationError as e:
             self._add_msg("error", f"大模型回复不合法，已拒绝：{e}")
             log_event({**rec, "error": f"validation: {e}"})
@@ -280,6 +293,17 @@ class Controller:
                 seg = f"（分 {a['segments']} 段）" if a.get("segments", 1) > 1 else ""
                 step["label"] = f"移动到 {a['position_cm']} 厘米{seg}"
                 step["summary"] = f"夹爪 {a['ee_from']} → {a['ee_to']} 厘米"
+            elif t == "move_to_xyz":
+                seg = f"（分 {a['segments']} 段）" if a.get("segments", 1) > 1 else ""
+                step["label"] = f"移动到 ({a.get('x_cm')}, {a.get('y_cm')}, {a.get('z_cm')}) 厘米{seg}"
+                step["summary"] = f"夹爪 {a['ee_from']} → {a['ee_to']} 厘米"
+            elif t == "move_to_pixel":
+                seg = f"（分 {a['segments']} 段）" if a.get("segments", 1) > 1 else ""
+                step["label"] = f"移到像素 ({a.get('u')}, {a.get('v')}){seg}"
+                step["summary"] = (
+                    f"桌面 ({a.get('x_cm')}, {a.get('y_cm')}, {a.get('z_cm')}) 厘米 · "
+                    f"夹爪 {a['ee_from']} → {a['ee_to']}"
+                )
             steps.append(step)
             sim = dict(a["target"])
         return steps
@@ -524,6 +548,56 @@ class Controller:
         else:
             self.camera.stop()
 
+    # ------------------------------------------------------------------ 手眼标定
+    def hand_eye_status(self) -> dict:
+        st = calibration_status()
+        size = self.camera.latest_size() if self.camera_enabled else None
+        st["live_width"] = None if not size else size[0]
+        st["live_height"] = None if not size else size[1]
+        return st
+
+    def import_hand_eye(self, body: dict) -> dict:
+        payload = body.get("text")
+        if payload is None:
+            payload = body.get("calibration", body)
+        try:
+            cal = import_calibration(payload)
+        except HandEyeError as e:
+            raise ApiError(str(e), 400) from e
+        st = cal.public_status()
+        rms = st.get("reprojection_error_mm")
+        self._add_msg("system", f"已更新九点手眼标定：{st.get('resolution')}，RMS {rms} mm。")
+        return {"ok": True, **self.hand_eye_status()}
+
+    def test_hand_eye(self, body: dict) -> dict:
+        from harness.hand_eye import get_calibration
+        cal = get_calibration()
+        if cal is None:
+            raise ApiError(calibration_status().get("error") or "尚未标定", 400)
+        try:
+            u = float(body.get("u"))
+            v = float(body.get("v"))
+        except (TypeError, ValueError) as e:
+            raise ApiError("请提供数字像素 u、v", 400) from e
+        size = None
+        if body.get("width") and body.get("height"):
+            size = (int(body["width"]), int(body["height"]))
+        elif self.camera_enabled:
+            size = self.camera.latest_size()
+        try:
+            x_mm, y_mm = cal.pixel_to_platform(u, v, size)
+            x_cm, y_cm = cal.pixel_to_xy_cm(u, v, size)
+        except HandEyeError as e:
+            raise ApiError(str(e), 400) from e
+        return {
+            "ok": True,
+            "u": u, "v": v,
+            "x_mm": round(x_mm, 2), "y_mm": round(y_mm, 2),
+            "x_cm": round(x_cm, 2), "y_cm": round(y_cm, 2),
+            "frame_size": None if not size else {"width": size[0], "height": size[1]},
+            "calibration": cal.public_status(),
+        }
+
     # ------------------------------------------------------------------ 状态
     def status(self) -> dict:
         with self.lock:
@@ -553,6 +627,8 @@ class Controller:
             "busy_label": self._busy_label() if busy else None,
             "closing": self.closing,
             "joints": st,
+            "ee_position_cm": ee_position_cm(st),
+            "hand_eye": self.hand_eye_status(),
             "start_pose": start,
             "joint_labels": JOINT_LABELS,
             "limits": {j: list(self.cfg.limits[j]) for j in JOINTS},

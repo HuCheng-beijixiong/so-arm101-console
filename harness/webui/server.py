@@ -113,6 +113,8 @@ def make_handler(app: App):
                 self._json({"ok": True, **app.c.llm_settings()})
             elif path == "/api/cameras":
                 self._json({"ok": True, **app.c.list_cameras()})
+            elif path == "/api/hand_eye":
+                self._json({"ok": True, **app.c.hand_eye_status()})
             elif path == "/api/camera.jpg":
                 jpeg, _ = app.c.camera.latest_jpeg()
                 if jpeg is None or not app.c.camera_enabled:
@@ -175,6 +177,10 @@ def make_handler(app: App):
                 elif path == "/api/mode":
                     c.switch_mode(str(body.get("mode", "")), bool(body.get("confirm")))
                     self._json({"ok": True})
+                elif path == "/api/hand_eye":
+                    self._json(c.import_hand_eye(body))
+                elif path == "/api/hand_eye/test":
+                    self._json(c.test_hand_eye(body))
                 elif path == "/api/camera":
                     if "device" not in body and "enabled" not in body:
                         raise ApiError("请提供 enabled 或 device", 400)

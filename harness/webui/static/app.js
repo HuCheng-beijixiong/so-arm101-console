@@ -41,6 +41,30 @@ function renderTop(st) {
   else bb.classList.add("hidden");
 }
 
+function renderEe(st) {
+  const p = st.ee_position_cm;
+  if (!p || p.length < 3) {
+    $("eeXyz").textContent = "X –　Y –　Z – cm";
+    return;
+  }
+  $("eeXyz").textContent = `X ${Number(p[0]).toFixed(2)}　Y ${Number(p[1]).toFixed(2)}　Z ${Number(p[2]).toFixed(2)} cm`;
+}
+
+function renderHandEye(st) {
+  const he = st.hand_eye || {};
+  const badge = $("heBadge");
+  const box = $("heStatus");
+  if (he.calibrated) {
+    badge.textContent = "已标定";
+    const rms = he.reprojection_error_mm == null ? "–" : Number(he.reprojection_error_mm).toFixed(2);
+    const live = (he.live_width && he.live_height) ? ` · 当前画面 ${he.live_width}×${he.live_height}` : "";
+    box.textContent = `已标定 · RMS ${rms} mm · 分辨率 ${he.resolution || (he.frame_width + "×" + he.frame_height)}${live}`;
+  } else {
+    badge.textContent = "未标定";
+    box.textContent = he.error || "尚未加载九点标定。可粘贴 calibrate_tool 结果后导入。";
+  }
+}
+
 function renderJoints(st) {
   const tb = $("jointTable").querySelector("tbody");
   let html = "";
@@ -237,7 +261,9 @@ function renderCamera(st) {
 function render(st) {
   lastStatus = st;
   renderTop(st);
+  renderEe(st);
   renderJoints(st);
+  renderHandEye(st);
   renderMode(st);
   renderChat(st);
   renderPlan(st);
@@ -298,6 +324,31 @@ document.addEventListener("keydown", (e) => {
 $("homeBtn").addEventListener("click", async () => {
   try { await api("/api/home", {}); } catch (err) { toast(err.message); }
   poll();
+});
+
+$("heImportBtn").addEventListener("click", async () => {
+  const text = $("hePaste").value.trim();
+  if (!text) { toast("请先粘贴 calibrate_tool 的标定结果"); return; }
+  try {
+    const d = await api("/api/hand_eye", { text });
+    $("hePaste").value = "";
+    toast("标定已导入");
+    if (lastStatus) { lastStatus.hand_eye = d; renderHandEye(lastStatus); }
+  } catch (err) { toast(err.message); }
+  poll();
+});
+
+$("heTestBtn").addEventListener("click", async () => {
+  const u = $("heU").value, v = $("heV").value;
+  const box = $("heTestResult");
+  try {
+    const d = await api("/api/hand_eye/test", { u: Number(u), v: Number(v) });
+    box.className = "he-result ok";
+    box.textContent = `像素 (${d.u}, ${d.v}) → X ${d.x_cm} cm，Y ${d.y_cm} cm（${d.x_mm} mm, ${d.y_mm} mm）`;
+  } catch (err) {
+    box.className = "he-result fail";
+    box.textContent = err.message;
+  }
 });
 
 $("camToggle").addEventListener("change", async (e) => {

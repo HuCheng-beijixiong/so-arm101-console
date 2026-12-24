@@ -22,6 +22,7 @@ class CameraStream:
         self.quality = quality
         self._lock = threading.Lock()
         self._jpeg: bytes | None = None
+        self._frame_size: tuple[int, int] | None = None
         self._seq = 0
         self._mean: float | None = None
         self._last_frame_t = 0.0
@@ -54,6 +55,7 @@ class CameraStream:
         with self._lock:
             self.device = str(device)
             self._jpeg = None
+            self._frame_size = None
             self._seq += 1
             self._mean = None
             self._last_frame_t = 0.0
@@ -117,6 +119,7 @@ class CameraStream:
                         warmup -= 1
                         continue
                     mean = float(frame.mean())
+                    fh, fw = int(frame.shape[0]), int(frame.shape[1])
                     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
                     if not ok:
                         continue
@@ -124,6 +127,7 @@ class CameraStream:
                         if generation != self._generation:
                             break
                         self._jpeg = buf.tobytes()
+                        self._frame_size = (fw, fh)
                         self._seq += 1
                         self._mean = mean
                         self._last_frame_t = time.time()
@@ -164,11 +168,16 @@ class CameraStream:
             raise CameraError("摄像头画面已停止更新")
         return base64.b64encode(jpeg).decode()
 
+    def latest_size(self) -> tuple[int, int] | None:
+        with self._lock:
+            return self._frame_size
+
     def status(self) -> dict:
         with self._lock:
             has = self._jpeg is not None
             mean = self._mean
             err = self._error
+            size = self._frame_size
             age = time.time() - self._last_frame_t if self._last_frame_t else None
         privacy = self._read_privacy()
         black = bool(has and mean is not None and mean < 3.0)
@@ -181,6 +190,8 @@ class CameraStream:
             "device": self.device,
             "ok": has and not err and (age is None or age < 3.0),
             "error": err,
+            "width": None if not size else size[0],
+            "height": None if not size else size[1],
             "brightness": None if mean is None else round(mean, 1),
             "black": black,
             "privacy": privacy,

@@ -66,14 +66,15 @@ class BaseRobot:
     def execute_action(self, act: dict):
         """执行一个【已通过 validator】的动作，不做额外校验。"""
         t = act["type"]
-        if t in ("move_ee", "move_ee_to") and act.get("waypoints"):
-            # 方向动作被 validator 拆成多段子动作（每段每关节 ≤ 单步上限，夹爪沿直线），依次执行
+        cartesian = ("move_ee", "move_ee_to", "move_to_xyz", "move_to_pixel")
+        if t in cartesian and act.get("waypoints"):
+            # 方向/绝对位置动作被 validator 拆成多段子动作（每段每关节 ≤ 单步上限，夹爪沿直线），依次执行
             for wp in act["waypoints"]:
                 if self.stop_requested:
                     return
                 self.goto(wp["target"], wp["duration_s"])
-        elif t in ("move_relative", "move_absolute", "move_ee", "move_ee_to"):
-            # move_ee / move_ee_to 在 validator 里已被换算成 target（全关节绝对角度）
+        elif t in ("move_relative", "move_absolute", *cartesian):
+            # 笛卡尔动作在 validator 里已被换算成 target（全关节绝对角度）
             self.goto(act["target"], act["duration_s"])
         elif t == "gripper":
             self.goto({"gripper": act["value"]}, act["duration_s"])

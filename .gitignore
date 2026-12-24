@@ -3,6 +3,7 @@
 !.env.example
 harness/logs/
 logs/
+harness/hand_eye.json
 *.log
 *.bak*
 __pycache__/
