@@ -33,6 +33,13 @@
         <h2>摄像头</h2>
         <label class="switch"><input type="checkbox" id="camToggle"><span></span><em id="camToggleLabel">开</em></label>
       </div>
+      <div class="cam-select-row">
+        <label class="cam-select-label" for="camSelect">选择摄像头</label>
+        <div class="cam-select-controls">
+          <select id="camSelect" title="切换预览和发给大模型的摄像头"></select>
+          <button id="camRefresh" type="button" class="btn small-btn" title="重新检测已连接的摄像头">刷新</button>
+        </div>
+      </div>
       <div class="cam-box">
         <img id="camImg" alt="摄像头画面">
         <div id="camMsg" class="cam-msg">摄像头未开启</div>
@@ -43,7 +50,29 @@
 
     <div class="card">
       <div class="card-head"><h2>关节角度</h2><span class="muted small">度 · 夹爪 0–100</span></div>
+      <div class="ee-row" id="eeRow">
+        <span class="muted small">末端位置</span>
+        <span id="eeXyz" class="ee-xyz">X –　Y –　Z – cm</span>
+      </div>
       <table class="joints" id="jointTable"><tbody></tbody></table>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>九点手眼标定</h2><span id="heBadge" class="muted small">读取中…</span></div>
+      <div id="heStatus" class="he-status muted small">正在读取标定状态…</div>
+      <label class="field he-field">
+        <span>粘贴 calibrate_tool 结果</span>
+        <textarea id="hePaste" rows="4" spellcheck="false" placeholder="粘贴 JSON 或 key-value 文本，例如 frame_width / homography / reprojection_error_mm"></textarea>
+      </label>
+      <div class="he-actions">
+        <button id="heImportBtn" type="button" class="btn small-btn">导入标定</button>
+      </div>
+      <div class="he-test">
+        <label>像素 u <input id="heU" type="number" step="0.1" placeholder="296"></label>
+        <label>v <input id="heV" type="number" step="0.1" placeholder="232"></label>
+        <button id="heTestBtn" type="button" class="btn small-btn">换算 XY</button>
+      </div>
+      <div id="heTestResult" class="he-result muted small"></div>
     </div>
 
     <div class="card">

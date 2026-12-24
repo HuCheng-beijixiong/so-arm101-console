@@ -5,6 +5,9 @@ let lastStatus = null;
 let renderedMsgId = 0;
 let renderedPlanKey = "";
 let camStreaming = false;
+let camSwitching = false;
+let lastCamListKey = "";
+let lastCamSelected = "";
 let modalStep = 0;
 
 async function api(path, body) {
@@ -36,6 +39,30 @@ function renderTop(st) {
   const bb = $("busyBadge");
   if (st.busy) { bb.textContent = st.busy_label + "…"; bb.classList.remove("hidden"); }
   else bb.classList.add("hidden");
+}
+
+function renderEe(st) {
+  const p = st.ee_position_cm;
+  if (!p || p.length < 3) {
+    $("eeXyz").textContent = "X –　Y –　Z – cm";
+    return;
+  }
+  $("eeXyz").textContent = `X ${Number(p[0]).toFixed(2)}　Y ${Number(p[1]).toFixed(2)}　Z ${Number(p[2]).toFixed(2)} cm`;
+}
+
+function renderHandEye(st) {
+  const he = st.hand_eye || {};
+  const badge = $("heBadge");
+  const box = $("heStatus");
+  if (he.calibrated) {
+    badge.textContent = "已标定";
+    const rms = he.reprojection_error_mm == null ? "–" : Number(he.reprojection_error_mm).toFixed(2);
+    const live = (he.live_width && he.live_height) ? ` · 当前画面 ${he.live_width}×${he.live_height}` : "";
+    box.textContent = `已标定 · RMS ${rms} mm · 分辨率 ${he.resolution || (he.frame_width + "×" + he.frame_height)}${live}`;
+  } else {
+    badge.textContent = "未标定";
+    box.textContent = he.error || "尚未加载九点标定。可粘贴 calibrate_tool 结果后导入。";
+  }
 }
 
 function renderJoints(st) {
@@ -151,11 +178,75 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function fillCameraSelect(cameras, selected) {
+  const sel = $("camSelect");
+  const key = JSON.stringify((cameras || []).map(c => [c.id, c.label]));
+  if (key === lastCamListKey && sel.options.length) {
+    if (selected && sel.value !== selected) {
+      const has = Array.from(sel.options).some(o => o.value === selected);
+      if (!has) {
+        const o = document.createElement("option");
+        o.value = selected;
+        o.textContent = selected + "（当前配置）";
+        sel.appendChild(o);
+      }
+      sel.value = selected;
+    }
+    lastCamSelected = selected || sel.value;
+    return;
+  }
+  lastCamListKey = key;
+  sel.innerHTML = "";
+  if (!cameras || !cameras.length) {
+    const o = document.createElement("option");
+    o.value = selected || "";
+    o.textContent = selected ? (selected + "（未检测到可用摄像头）") : "未检测到摄像头";
+    sel.appendChild(o);
+    lastCamSelected = o.value;
+    return;
+  }
+  let found = false;
+  for (const c of cameras) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = c.label || c.name || c.id;
+    if (c.id === selected || c.path === selected || String(c.index) === String(selected) || c.by_id === selected) {
+      o.selected = true;
+      found = true;
+    }
+    sel.appendChild(o);
+  }
+  if (!found && selected) {
+    const o = document.createElement("option");
+    o.value = selected;
+    o.textContent = selected + "（当前配置）";
+    o.selected = true;
+    sel.appendChild(o);
+  }
+  lastCamSelected = selected || sel.value;
+}
+
+async function loadCameras() {
+  try {
+    const d = await api("/api/cameras");
+    fillCameraSelect(d.cameras || [], d.selected || d.device || "");
+  } catch (err) {
+    toast("读取摄像头列表失败：" + err.message);
+  }
+}
+
 function renderCamera(st) {
   $("camToggle").checked = st.camera_enabled;
   $("camToggleLabel").textContent = st.camera_enabled ? "开" : "关";
   $("camDevice").textContent = "设备：" + (st.camera.device || "");
   const img = $("camImg"), msg = $("camMsg");
+  if (camSwitching) {
+    if (camStreaming) { img.removeAttribute("src"); camStreaming = false; }
+    msg.classList.remove("hidden");
+    msg.textContent = "正在切换摄像头…";
+    $("camHint").textContent = "";
+    return;
+  }
   if (st.camera_enabled && st.camera.ok) {
     if (!camStreaming) { img.src = "/api/camera.mjpg?t=" + Date.now(); camStreaming = true; }
     msg.classList.add("hidden");
@@ -170,7 +261,9 @@ function renderCamera(st) {
 function render(st) {
   lastStatus = st;
   renderTop(st);
+  renderEe(st);
   renderJoints(st);
+  renderHandEye(st);
   renderMode(st);
   renderChat(st);
   renderPlan(st);
@@ -233,8 +326,61 @@ $("homeBtn").addEventListener("click", async () => {
   poll();
 });
 
+$("heImportBtn").addEventListener("click", async () => {
+  const text = $("hePaste").value.trim();
+  if (!text) { toast("请先粘贴 calibrate_tool 的标定结果"); return; }
+  try {
+    const d = await api("/api/hand_eye", { text });
+    $("hePaste").value = "";
+    toast("标定已导入");
+    if (lastStatus) { lastStatus.hand_eye = d; renderHandEye(lastStatus); }
+  } catch (err) { toast(err.message); }
+  poll();
+});
+
+$("heTestBtn").addEventListener("click", async () => {
+  const u = $("heU").value, v = $("heV").value;
+  const box = $("heTestResult");
+  try {
+    const d = await api("/api/hand_eye/test", { u: Number(u), v: Number(v) });
+    box.className = "he-result ok";
+    box.textContent = `像素 (${d.u}, ${d.v}) → X ${d.x_cm} cm，Y ${d.y_cm} cm（${d.x_mm} mm, ${d.y_mm} mm）`;
+  } catch (err) {
+    box.className = "he-result fail";
+    box.textContent = err.message;
+  }
+});
+
 $("camToggle").addEventListener("change", async (e) => {
   try { await api("/api/camera", { enabled: e.target.checked }); } catch (err) { toast(err.message); }
+  poll();
+});
+
+$("camRefresh").addEventListener("click", async () => {
+  lastCamListKey = "";
+  await loadCameras();
+  toast("已重新检测摄像头");
+});
+
+$("camSelect").addEventListener("change", async (e) => {
+  const device = e.target.value;
+  if (!device || device === lastCamSelected) return;
+  camSwitching = true;
+  camStreaming = false;
+  $("camImg").removeAttribute("src");
+  $("camMsg").classList.remove("hidden");
+  $("camMsg").textContent = "正在切换摄像头…";
+  try {
+    const d = await api("/api/camera", { device });
+    fillCameraSelect(d.cameras || [], d.selected || device);
+    toast("已切换摄像头");
+  } catch (err) {
+    toast(err.message);
+    lastCamListKey = "";
+    await loadCameras();
+  } finally {
+    camSwitching = false;
+  }
   poll();
 });
 
@@ -290,6 +436,7 @@ window.addEventListener("pagehide", () => {
 
 setInterval(poll, 400);
 poll();
+loadCameras();
 $("chatText").focus();
 
 // ---------------- API 设置 ----------------

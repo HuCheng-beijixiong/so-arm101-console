@@ -63,6 +63,15 @@ body {
 .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .card-head h2 { margin: 0; font-size: 16px; }
 
+.cam-select-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.cam-select-label { font-size: 13px; font-weight: 600; color: #374151; }
+.cam-select-controls { display: flex; gap: 8px; align-items: center; }
+.cam-select-controls select {
+  flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 10px;
+  font-size: 13px; background: #fff; color: var(--text); outline: none;
+}
+.cam-select-controls select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+.cam-select-controls .btn.small-btn { padding: 8px 12px; font-size: 13px; }
 .cam-box { position: relative; background: #0b0f17; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
 .cam-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .cam-box img:not([src]) { visibility: hidden; }  /* 没有画面时不显示破图标 */
@@ -80,6 +89,24 @@ body {
 .switch input:checked + span { background: var(--ok); }
 .switch input:checked + span::after { left: 19px; }
 .switch em { font-style: normal; }
+
+.ee-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 6px 8px; background: #f8fafc; border-radius: 8px; }
+.ee-xyz { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; }
+.he-status { line-height: 1.6; margin-bottom: 8px; }
+.he-field { margin-bottom: 8px; }
+.he-field textarea {
+  width: 100%; min-height: 72px; resize: vertical; padding: 8px 10px;
+  border: 1px solid #d1d5db; border-radius: 10px; font-size: 12px; font-weight: 400;
+  font-family: ui-monospace, "DejaVu Sans Mono", monospace; outline: none;
+}
+.he-field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+.he-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+.he-test { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.he-test label { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; }
+.he-test input { width: 72px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 13px; }
+.he-result { margin-top: 8px; min-height: 1.4em; line-height: 1.5; }
+.he-result.ok { color: #166534; }
+.he-result.fail { color: #b91c1c; }
 
 table.joints { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.joints td { padding: 6px 4px; border-bottom: 1px solid #f1f3f7; }

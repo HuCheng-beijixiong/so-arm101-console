@@ -22,7 +22,8 @@ from harness.config import JOINTS, HarnessConfig
 from harness.llm_client import LLMClient, LLMError, load_dotenv
 from harness.mock_llm import MockLLM
 from harness.paths import ensure_user_dirs, log_dir
-from harness.protocol import SYSTEM_PROMPT, build_request, request_to_text
+from harness.hand_eye import jpeg_size
+from harness.protocol import build_request, build_system_prompt, request_to_text
 from harness.robot import MockRobot, SO101Robot
 from harness.validator import ValidationError, describe_plan, validate_plan
 
@@ -54,23 +55,29 @@ def run_plan(robot, plan, args) -> str:
 def handle(instruction, robot, llm, cfg, args) -> None:
     state = robot.get_state()
     image = None
+    image_size = None
     if args.camera:
         try:
             image = capture_frame_b64(args.camera_device)
+            try:
+                import base64
+                image_size = jpeg_size(base64.b64decode(image))
+            except Exception:  # noqa: BLE001
+                image_size = None
         except CameraError as e:
             print(f"[摄像头] {e}（本次不带图像）")
-    req = build_request(instruction, state, robot.start_pose, cfg, image)
+    req = build_request(instruction, state, robot.start_pose, cfg, image, image_size)
     rec = {"instruction": instruction, "request": req, "image_bytes": len(image) if image else 0,
            "dry_run": args.dry_run}
     try:
-        raw = llm.chat(SYSTEM_PROMPT, request_to_text(req), image)
+        raw = llm.chat(build_system_prompt(req), request_to_text(req), image)
     except LLMError as e:
         print(f"[LLM 错误] {e}")
         log_event({**rec, "error": f"llm: {e}"})
         return
     rec["raw_response"] = raw
     try:
-        plan = validate_plan(raw, cfg, state, robot.start_pose)
+        plan = validate_plan(raw, cfg, state, robot.start_pose, image_size=image_size)
     except ValidationError as e:
         print(f"[拒绝] LLM 回复不合法: {e}")
         log_event({**rec, "error": f"validation: {e}"})
