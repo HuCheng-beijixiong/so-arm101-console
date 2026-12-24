@@ -29,8 +29,20 @@ from harness.config import JOINTS, HarnessConfig
 from harness.hand_eye import (
     HandEyeError,
     calibration_status,
+    get_calibration,
     import_calibration,
     jpeg_size,
+    reset_calibration,
+)
+from harness.kinematics import get_kinematics
+from harness.nine_point import (
+    DEFAULT_COLS,
+    DEFAULT_ROWS,
+    NinePointError,
+    calibration_payload,
+    detect_circle_grid,
+    draw_overlay,
+    solve_homography,
 )
 from harness.llm_client import LLMClient, LLMError, load_dotenv
 from harness.main import log_event
@@ -120,6 +132,7 @@ class Controller:
         self._plan_seq = 0
         self._msg_seq = 0
         self.closing = False
+        self._calib = self._empty_calib_session()
 
         self.jobs: queue.Queue = queue.Queue()
         self.worker = threading.Thread(target=self._worker, name="robot-worker", daemon=True)
@@ -197,6 +210,8 @@ class Controller:
                 raise ApiError("控制台正在关闭")
             if self.busy:
                 raise ApiError(f"正在{self._busy_label()}，请稍候")
+            if not getattr(self.robot, "torque_enabled", True):
+                raise ApiError("当前已释放力矩，请先点“恢复力矩”再发送指令")
             if self.pending:
                 self._add_msg("system", "上一个计划未执行，已被新指令取代。")
                 self.pending = None
@@ -317,6 +332,8 @@ class Controller:
                 raise ApiError("这个计划已经失效（可能已被取消或取代）")
             if self.busy:
                 raise ApiError(f"正在{self._busy_label()}，请稍候")
+            if not getattr(self.robot, "torque_enabled", True):
+                raise ApiError("当前已释放力矩，请先点“恢复力矩”再执行")
             p = self.pending
             self.pending = None
             self.busy = "executing"
@@ -399,6 +416,8 @@ class Controller:
                 raise ApiError("控制台正在关闭")
             if self.busy:
                 raise ApiError(f"正在{self._busy_label()}，请稍候")
+            if not getattr(self.robot, "torque_enabled", True):
+                raise ApiError("当前已释放力矩，请先点“恢复力矩”再回起点")
             self.busy = "homing"
             self.stop_flag.clear()
             self.robot.stop_requested = False
@@ -435,6 +454,11 @@ class Controller:
 
     def _safe_disconnect(self, robot, mode):
         """断开前：真机若离起点 >2°，先回起点（与命令行版退出逻辑一致，断开会卸力）。"""
+        try:
+            if hasattr(robot, "set_torque") and not getattr(robot, "torque_enabled", True):
+                robot.set_torque(True)
+        except Exception as e:  # noqa: BLE001
+            self._add_msg("warn", f"断开前恢复力矩失败：{e}")
         try:
             if self.return_on_exit and mode == "real" and robot.distance_from_start() > 2.0:
                 self._add_msg("system", "断开真机前先回到起点（断开会卸力，避免手臂掉落）…")
@@ -554,6 +578,7 @@ class Controller:
         size = self.camera.latest_size() if self.camera_enabled else None
         st["live_width"] = None if not size else size[0]
         st["live_height"] = None if not size else size[1]
+        st["torque"] = self.torque_status()
         return st
 
     def import_hand_eye(self, body: dict) -> dict:
@@ -598,6 +623,296 @@ class Controller:
             "calibration": cal.public_status(),
         }
 
+    # ------------------------------------------------------------------ 内置九点标定
+    @staticmethod
+    def _empty_calib_session() -> dict:
+        return {
+            "frame": None,
+            "jpeg": None,
+            "width": None,
+            "height": None,
+            "cols": DEFAULT_COLS,
+            "rows": DEFAULT_ROWS,
+            "grid_points": [],
+            "image_points": [None] * 9,
+            "platform_points": [None] * 9,
+            "detect": None,
+            "solve": None,
+        }
+
+    def _calib_public(self) -> dict:
+        s = self._calib
+        return {
+            "ok": True,
+            "captured": s["frame"] is not None,
+            "width": s["width"],
+            "height": s["height"],
+            "cols": s["cols"],
+            "rows": s["rows"],
+            "grid_points": s["grid_points"],
+            "image_points": s["image_points"],
+            "platform_points": s["platform_points"],
+            "detect": s["detect"],
+            "solve": s["solve"],
+            "fk": self.live_fk_mm(),
+            "torque": self.torque_status(),
+            "hand_eye": self.hand_eye_status(),
+        }
+
+    def live_fk_mm(self) -> dict:
+        try:
+            if time.time() - self._cached_t > 0.15:
+                self._refresh_state_cache()
+            with self.lock:
+                st = dict(self._cached_state)
+            kin = get_kinematics()
+            if kin is None:
+                return {"ok": False, "error": "运动学不可用", "x_mm": None, "y_mm": None, "z_mm": None}
+            x_cm, y_cm, z_cm = kin.forward(st)
+            return {
+                "ok": True,
+                "x_cm": round(float(x_cm), 2),
+                "y_cm": round(float(y_cm), 2),
+                "z_cm": round(float(z_cm), 2),
+                "x_mm": round(float(x_cm) * 10.0, 2),
+                "y_mm": round(float(y_cm) * 10.0, 2),
+                "z_mm": round(float(z_cm) * 10.0, 2),
+            }
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e), "x_mm": None, "y_mm": None, "z_mm": None}
+
+    def torque_status(self) -> dict:
+        robot = self.robot
+        try:
+            if hasattr(robot, "torque_status"):
+                st = robot.torque_status()
+            else:
+                st = {"supported": False, "enabled": True, "mock": self.mode == "mock", "connected": True}
+        except Exception as e:  # noqa: BLE001
+            st = {"supported": False, "enabled": True, "mock": self.mode == "mock",
+                  "connected": False, "error": str(e)}
+        st["mode"] = self.mode
+        return st
+
+    def set_torque(self, enabled: bool) -> dict:
+        enabled = bool(enabled)
+        with self.lock:
+            if self.closing:
+                raise ApiError("控制台正在关闭")
+            if self.busy:
+                raise ApiError(f"正在{self._busy_label()}，请稍候再切换力矩")
+        robot = self.robot
+        if not hasattr(robot, "set_torque"):
+            raise ApiError("当前机械臂不支持力矩开关", 400)
+        try:
+            st = robot.set_torque(enabled)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(f"切换力矩失败：{e}", 400) from e
+        self._refresh_state_cache()
+        if enabled:
+            self._add_msg("system", "已恢复力矩，机械臂会保持当前位置。")
+        else:
+            self._add_msg("warn", "已释放力矩：可以轻轻搬动机械臂去触碰标定点。完成后请恢复力矩。")
+        return {"ok": True, "torque": {**st, "mode": self.mode}, "fk": self.live_fk_mm()}
+
+    def capture_calibration_frame(self) -> dict:
+        if not self.camera_enabled:
+            raise ApiError("请先打开摄像头，再采集标定图像", 400)
+        frame = self.camera.latest_frame()
+        jpeg, _ = self.camera.latest_jpeg()
+        if frame is None:
+            raise ApiError("摄像头还没有画面，请确认设备已打开", 400)
+        h, w = int(frame.shape[0]), int(frame.shape[1])
+        if jpeg is None:
+            import cv2
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not ok:
+                raise ApiError("无法编码标定图像", 500)
+            jpeg = buf.tobytes()
+        with self.lock:
+            self._calib = self._empty_calib_session()
+            self._calib["frame"] = frame
+            self._calib["jpeg"] = jpeg
+            self._calib["width"] = w
+            self._calib["height"] = h
+        return self._calib_public()
+
+    def detect_calibration_grid(self, body: dict) -> dict:
+        cols = body.get("cols", self._calib.get("cols") or DEFAULT_COLS)
+        rows = body.get("rows", self._calib.get("rows") or DEFAULT_ROWS)
+        try_swap = bool(body.get("try_swap", True))
+        frame = self._calib.get("frame")
+        if frame is None:
+            self.capture_calibration_frame()
+            frame = self._calib.get("frame")
+        try:
+            result = detect_circle_grid(frame, cols=cols, rows=rows, try_swap=try_swap)
+        except NinePointError as e:
+            raise ApiError(str(e), 400) from e
+        with self.lock:
+            self._calib["cols"] = result["cols"]
+            self._calib["rows"] = result["rows"]
+            self._calib["grid_points"] = result["grid_points"]
+            self._calib["image_points"] = [list(p) for p in result["image_points"]]
+            self._calib["detect"] = {
+                "cols": result["cols"],
+                "rows": result["rows"],
+                "swapped": result["swapped"],
+                "n_grid": len(result["grid_points"]),
+            }
+            self._calib["solve"] = None
+        return self._calib_public()
+
+    def update_calibration_points(self, body: dict) -> dict:
+        image_points = body.get("image_points")
+        platform_points = body.get("platform_points")
+        with self.lock:
+            if image_points is not None:
+                if not isinstance(image_points, list) or len(image_points) != 9:
+                    raise ApiError("image_points 必须是 9 个像素点", 400)
+                cleaned = []
+                for i, p in enumerate(image_points):
+                    if p is None:
+                        cleaned.append(None)
+                        continue
+                    try:
+                        cleaned.append([float(p[0]), float(p[1])])
+                    except (TypeError, ValueError, IndexError) as e:
+                        raise ApiError(f"第 {i+1} 个像素点无效", 400) from e
+                self._calib["image_points"] = cleaned
+            if platform_points is not None:
+                if not isinstance(platform_points, list) or len(platform_points) != 9:
+                    raise ApiError("platform_points 必须是 9 个平台点", 400)
+                cleaned = []
+                for i, p in enumerate(platform_points):
+                    if p is None:
+                        cleaned.append(None)
+                        continue
+                    try:
+                        cleaned.append([float(p[0]), float(p[1])])
+                    except (TypeError, ValueError, IndexError) as e:
+                        raise ApiError(f"第 {i+1} 个平台点无效", 400) from e
+                self._calib["platform_points"] = cleaned
+            if body.get("cols") is not None:
+                self._calib["cols"] = int(body["cols"])
+            if body.get("rows") is not None:
+                self._calib["rows"] = int(body["rows"])
+            self._calib["solve"] = None
+        return self._calib_public()
+
+    def capture_calibration_pose(self, body: dict) -> dict:
+        try:
+            index = int(body.get("index"))
+        except (TypeError, ValueError) as e:
+            raise ApiError("请提供点编号 1–9", 400) from e
+        if index < 1 or index > 9:
+            raise ApiError("点编号必须是 1–9", 400)
+        fk = self.live_fk_mm()
+        if not fk.get("ok"):
+            raise ApiError(fk.get("error") or "无法读取末端位置", 400)
+        with self.lock:
+            pts = list(self._calib["platform_points"])
+            pts[index - 1] = [float(fk["x_mm"]), float(fk["y_mm"])]
+            self._calib["platform_points"] = pts
+            self._calib["solve"] = None
+        out = self._calib_public()
+        out["captured_index"] = index
+        return out
+
+    def _require_nine_pairs(self):
+        img = self._calib.get("image_points") or []
+        plat = self._calib.get("platform_points") or []
+        if len(img) != 9 or any(p is None for p in img):
+            raise ApiError("请先准备好 9 个像素点（自动检测或手动点击）", 400)
+        if len(plat) != 9 or any(p is None for p in plat):
+            raise ApiError("请为 9 个点都采集或填写平台坐标 X_mm / Y_mm", 400)
+        return img, plat
+
+    def solve_calibration(self, body: dict | None = None) -> dict:
+        body = body or {}
+        if body.get("image_points") is not None or body.get("platform_points") is not None:
+            self.update_calibration_points(body)
+        img, plat = self._require_nine_pairs()
+        try:
+            solved = solve_homography(img, plat)
+        except NinePointError as e:
+            raise ApiError(str(e), 400) from e
+        with self.lock:
+            self._calib["solve"] = solved
+        out = self._calib_public()
+        out["solve"] = solved
+        return out
+
+    def save_calibration_session(self, body: dict | None = None) -> dict:
+        body = body or {}
+        solved = self._calib.get("solve")
+        if body.get("image_points") is not None or body.get("platform_points") is not None or solved is None:
+            self.solve_calibration(body)
+            solved = self._calib.get("solve")
+        if not solved:
+            raise ApiError("请先计算单应矩阵", 400)
+        width = self._calib.get("width")
+        height = self._calib.get("height")
+        if not width or not height:
+            cal = get_calibration()
+            if cal is not None:
+                width, height = cal.frame_width, cal.frame_height
+        if not width or not height:
+            raise ApiError("缺少标定图像尺寸，请先采集画面", 400)
+        img, plat = self._require_nine_pairs()
+        payload = calibration_payload(
+            homography=solved["homography"],
+            image_points=img,
+            platform_points=plat,
+            frame_width=int(width),
+            frame_height=int(height),
+            rms_mm=float(solved["rms_mm"]),
+        )
+        try:
+            cal = import_calibration(payload)
+        except HandEyeError as e:
+            raise ApiError(str(e), 400) from e
+        st = cal.public_status()
+        self._add_msg("system",
+                      f"已保存九点标定并立即生效：{st.get('resolution')}，RMS {st.get('reprojection_error_mm')} mm。")
+        out = self._calib_public()
+        out["saved"] = True
+        out["hand_eye"] = self.hand_eye_status()
+        return out
+
+    def reset_hand_eye(self) -> dict:
+        try:
+            cal = reset_calibration()
+        except HandEyeError as e:
+            raise ApiError(str(e), 400) from e
+        st = cal.public_status()
+        self._add_msg("system", f"已恢复默认九点标定：{st.get('resolution')}，RMS {st.get('reprojection_error_mm')} mm。")
+        return {"ok": True, **self.hand_eye_status()}
+
+    def calibration_jpeg(self, overlay: bool = True) -> bytes:
+        frame = self._calib.get("frame")
+        jpeg = self._calib.get("jpeg")
+        if frame is None or jpeg is None:
+            raise ApiError("还没有采集标定图像", 404)
+        if not overlay:
+            return jpeg
+        try:
+            canvas = draw_overlay(
+                frame,
+                image_points=self._calib.get("image_points"),
+                grid_points=self._calib.get("grid_points"),
+            )
+            import cv2
+            ok, buf = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not ok:
+                return jpeg
+            return buf.tobytes()
+        except Exception:  # noqa: BLE001
+            return jpeg
+
+    def calibration_session(self) -> dict:
+        return self._calib_public()
+
     # ------------------------------------------------------------------ 状态
     def status(self) -> dict:
         with self.lock:
@@ -629,6 +944,7 @@ class Controller:
             "joints": st,
             "ee_position_cm": ee_position_cm(st),
             "hand_eye": self.hand_eye_status(),
+            "torque": self.torque_status(),
             "start_pose": start,
             "joint_labels": JOINT_LABELS,
             "limits": {j: list(self.cfg.limits[j]) for j in JOINTS},
@@ -659,5 +975,10 @@ class Controller:
         self.jobs.put(None)
         self.worker.join(timeout=5)
         self.robot.stop_requested = False
+        try:
+            if hasattr(self.robot, "set_torque") and not getattr(self.robot, "torque_enabled", True):
+                self.robot.set_torque(True)
+        except Exception:  # noqa: BLE001
+            pass
         self._safe_disconnect(self.robot, self.mode)
         self.camera.stop()

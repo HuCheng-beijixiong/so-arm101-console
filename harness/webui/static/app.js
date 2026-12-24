@@ -61,7 +61,25 @@ function renderHandEye(st) {
     box.textContent = `已标定 · RMS ${rms} mm · 分辨率 ${he.resolution || (he.frame_width + "×" + he.frame_height)}${live}`;
   } else {
     badge.textContent = "未标定";
-    box.textContent = he.error || "尚未加载九点标定。可粘贴 calibrate_tool 结果后导入。";
+    box.textContent = he.error || "尚未加载九点标定。可点“开始九点标定”，或粘贴 calibrate_tool 结果后导入。";
+  }
+  const resetBtn = $("heResetBtn");
+  if (resetBtn) resetBtn.classList.toggle("hidden", !he.has_user_override);
+  renderCalLive(st);
+}
+
+function renderCalLive(st) {
+  const fkEl = $("calFk");
+  if (fkEl) {
+    const p = st.ee_position_cm;
+    if (!p || p.length < 3) fkEl.textContent = "X –　Y –　Z – mm";
+    else fkEl.textContent = `X ${(Number(p[0]) * 10).toFixed(1)}　Y ${(Number(p[1]) * 10).toFixed(1)}　Z ${(Number(p[2]) * 10).toFixed(1)} mm`;
+  }
+  const tq = st.torque || (st.hand_eye && st.hand_eye.torque) || {};
+  const tqEl = $("calTorqueState");
+  if (tqEl) {
+    if (tq.enabled === false) tqEl.textContent = "力矩：已释放，可手动搬动";
+    else tqEl.textContent = tq.mock ? "力矩：模拟模式（保持）" : "力矩：保持";
   }
 }
 
@@ -317,6 +335,7 @@ $("stopBtn").addEventListener("click", async () => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!$("apiModal").classList.contains("hidden")) { closeApiModal(); return; }  // 先关 API 设置面板
+    if ($("calModal") && !$("calModal").classList.contains("hidden")) { closeCalModal(); return; }
     $("stopBtn").click();  // Esc = 停止
   }
 });
@@ -546,3 +565,343 @@ $("apiSave").addEventListener("click", async () => {
 });
 
 if (location.hash === "#api") openApiModal();  // 方便截图/直接打开设置面板
+if (location.hash === "#calibrate") openCalModal();
+
+// ---------------- 九点标定 ----------------
+let calSession = {
+  image_points: Array(9).fill(null),
+  platform_points: Array(9).fill(null),
+  grid_points: [],
+  solve: null,
+  width: 640,
+  height: 480,
+  captured: false,
+};
+let calSelected = 0;
+let calImage = null;
+let calManualNext = 0;
+
+function openCalModal() {
+  $("calModal").classList.remove("hidden");
+  renderCalTable();
+  drawCalCanvas();
+}
+function closeCalModal() {
+  $("calModal").classList.add("hidden");
+}
+
+function applyCalSession(d) {
+  calSession = {
+    image_points: d.image_points || Array(9).fill(null),
+    platform_points: d.platform_points || Array(9).fill(null),
+    grid_points: d.grid_points || [],
+    solve: d.solve || null,
+    width: d.width || 640,
+    height: d.height || 480,
+    captured: !!d.captured,
+  };
+  if (d.cols) $("calCols").value = d.cols;
+  if (d.rows) $("calRows").value = d.rows;
+  if (d.detect) {
+    $("calDetectMsg").textContent = `已识别 ${d.detect.cols}×${d.detect.rows} 圆点阵，并取出 9 个点。可点击图上编号点进行调整。`;
+  }
+  if (d.solve) showSolveResult(d.solve);
+  renderCalTable();
+  if (d.captured) loadCalImage();
+  else drawCalCanvas();
+}
+
+function showSolveResult(solve) {
+  const box = $("calSolveMsg");
+  if (!solve) { box.textContent = ""; return; }
+  const rms = Number(solve.rms_mm).toFixed(2);
+  let text = `RMS 重投影误差 ${rms} mm`;
+  if (solve.outliers && solve.outliers.length) {
+    text += `。偏差较大的点：${solve.outliers.join("、")}，可重新采集后再算一次。`;
+    box.className = "he-result fail";
+  } else {
+    text += "。可以保存并立即使用。";
+    box.className = "he-result ok";
+  }
+  box.textContent = text;
+}
+
+function renderCalTable() {
+  const tb = $("calTable").querySelector("tbody");
+  const solve = calSession.solve;
+  let html = "";
+  for (let i = 0; i < 9; i++) {
+    const ip = calSession.image_points[i];
+    const pp = calSession.platform_points[i];
+    const err = solve && solve.per_point && solve.per_point[i] ? solve.per_point[i] : null;
+    const outlier = err && err.outlier;
+    html += `<tr data-idx="${i}" class="${i === calSelected ? "selected" : ""} ${outlier ? "outlier" : ""}">
+      <td>${i + 1}</td>
+      <td><input data-k="u" data-i="${i}" type="number" step="0.1" value="${ip ? Number(ip[0]).toFixed(1) : ""}"></td>
+      <td><input data-k="v" data-i="${i}" type="number" step="0.1" value="${ip ? Number(ip[1]).toFixed(1) : ""}"></td>
+      <td><input data-k="x" data-i="${i}" type="number" step="0.1" value="${pp ? Number(pp[0]).toFixed(1) : ""}"></td>
+      <td><input data-k="y" data-i="${i}" type="number" step="0.1" value="${pp ? Number(pp[1]).toFixed(1) : ""}"></td>
+      <td><button type="button" class="btn small-btn" data-sample="${i + 1}">采集当前位置</button></td>
+      <td>${err ? Number(err.error_mm).toFixed(2) : "–"}</td>
+    </tr>`;
+  }
+  tb.innerHTML = html;
+}
+
+function collectCalPointsFromTable() {
+  const image_points = [];
+  const platform_points = [];
+  for (let i = 0; i < 9; i++) {
+    const u = $("calTable").querySelector(`input[data-k="u"][data-i="${i}"]`);
+    const v = $("calTable").querySelector(`input[data-k="v"][data-i="${i}"]`);
+    const x = $("calTable").querySelector(`input[data-k="x"][data-i="${i}"]`);
+    const y = $("calTable").querySelector(`input[data-k="y"][data-i="${i}"]`);
+    image_points.push(u && v && u.value !== "" && v.value !== "" ? [Number(u.value), Number(v.value)] : null);
+    platform_points.push(x && y && x.value !== "" && y.value !== "" ? [Number(x.value), Number(y.value)] : null);
+  }
+  calSession.image_points = image_points;
+  calSession.platform_points = platform_points;
+  return { image_points, platform_points };
+}
+
+function loadCalImage() {
+  const img = new Image();
+  img.onload = () => {
+    calImage = img;
+    $("calCanvasMsg").classList.add("hidden");
+    drawCalCanvas();
+  };
+  img.onerror = () => {
+    $("calCanvasMsg").classList.remove("hidden");
+    $("calCanvasMsg").textContent = "标定图像加载失败";
+  };
+  img.src = "/api/hand_eye/capture.jpg?overlay=0&t=" + Date.now();
+}
+
+function drawCalCanvas() {
+  const canvas = $("calCanvas");
+  const ctx = canvas.getContext("2d");
+  const w = calSession.width || 640;
+  const h = calSession.height || 480;
+  canvas.width = w;
+  canvas.height = h;
+  ctx.fillStyle = "#0b0f17";
+  ctx.fillRect(0, 0, w, h);
+  if (calImage) ctx.drawImage(calImage, 0, 0, w, h);
+  (calSession.grid_points || []).forEach((p) => {
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], 3, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,255,255,.55)";
+    ctx.stroke();
+  });
+  (calSession.image_points || []).forEach((p, i) => {
+    if (!p) return;
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], 12, 0, Math.PI * 2);
+    ctx.lineWidth = i === calSelected ? 3 : 2;
+    ctx.strokeStyle = i === calSelected ? "#fbbf24" : "#38bdf8";
+    ctx.stroke();
+    const label = String(i + 1);
+    const tx = p[0] + 14;
+    const ty = p[1] - 12;
+    ctx.font = "bold 16px sans-serif";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#111827";
+    ctx.strokeText(label, tx, ty);
+    ctx.fillStyle = i === calSelected ? "#f59e0b" : "#1d4ed8";
+    ctx.fillText(label, tx, ty);
+  });
+}
+
+function canvasEventToPixel(canvas, ev) {
+  const rect = canvas.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+  const y = (ev.clientY - rect.top) * (canvas.height / rect.height);
+  return [x, y];
+}
+
+function nearestCalPoint(u, v) {
+  let best = -1, bestD = 18;
+  (calSession.image_points || []).forEach((p, i) => {
+    if (!p) return;
+    const d = Math.hypot(p[0] - u, p[1] - v);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+async function syncCalPoints(rerender) {
+  const pts = collectCalPointsFromTable();
+  const d = await api("/api/hand_eye/points", pts);
+  calSession.image_points = d.image_points || pts.image_points;
+  calSession.platform_points = d.platform_points || pts.platform_points;
+  calSession.solve = d.solve || null;
+  if (rerender) {
+    applyCalSession(d);
+  } else {
+    drawCalCanvas();
+  }
+}
+
+$("heStartBtn").addEventListener("click", openCalModal);
+$("calClose").addEventListener("click", closeCalModal);
+$("calModal").addEventListener("mousedown", (e) => { if (e.target === $("calModal")) closeCalModal(); });
+
+$("heResetBtn").addEventListener("click", async () => {
+  if (!confirm("恢复仓库自带的默认标定？当前自定义 hand_eye.json 会被删除。")) return;
+  try {
+    const d = await api("/api/hand_eye/reset", {});
+    toast("已恢复默认标定");
+    if (lastStatus) { lastStatus.hand_eye = d; renderHandEye(lastStatus); }
+  } catch (err) { toast(err.message); }
+  poll();
+});
+
+$("calCaptureBtn").addEventListener("click", async () => {
+  try {
+    const d = await api("/api/hand_eye/capture", {});
+    calManualNext = 0;
+    calSelected = 0;
+    applyCalSession(d);
+    toast("已采集当前画面");
+  } catch (err) { toast(err.message); }
+});
+
+$("calDetectBtn").addEventListener("click", async () => {
+  try {
+    if (!calSession.captured) await api("/api/hand_eye/capture", {});
+    const d = await api("/api/hand_eye/detect", {
+      cols: Number($("calCols").value || 5),
+      rows: Number($("calRows").value || 7),
+      try_swap: true,
+    });
+    applyCalSession(d);
+    toast("已自动识别 9 个标定点");
+  } catch (err) {
+    $("calDetectMsg").textContent = err.message + " 请按 1→9 在图上点击圆心。";
+    toast(err.message);
+  }
+});
+
+$("calCanvas").addEventListener("click", async (ev) => {
+  if (!calSession.captured) { toast("请先采集当前画面"); return; }
+  const canvas = $("calCanvas");
+  const [u, v] = canvasEventToPixel(canvas, ev);
+  const near = nearestCalPoint(u, v);
+  if (near >= 0) calSelected = near;
+  else if (calSession.image_points.some(p => !p)) {
+    const idx = calSession.image_points.findIndex(p => !p);
+    calSelected = idx >= 0 ? idx : calManualNext;
+  }
+  calSession.image_points[calSelected] = [u, v];
+  calManualNext = Math.min(8, calSelected + 1);
+  drawCalCanvas();
+  renderCalTable();
+  try { await syncCalPoints(true); } catch (err) { toast(err.message); }
+});
+
+function highlightCalRow(idx) {
+  calSelected = idx;
+  $("calTable").querySelectorAll("tr[data-idx]").forEach((tr) => {
+    tr.classList.toggle("selected", Number(tr.dataset.idx) === idx);
+  });
+  drawCalCanvas();
+}
+
+$("calTable").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button[data-sample]");
+  const row = ev.target.closest("tr[data-idx]");
+  if (row) highlightCalRow(Number(row.dataset.idx));
+  if (!btn) return;
+  ev.preventDefault();
+  const index = Number(btn.dataset.sample);
+  api("/api/hand_eye/sample", { index }).then((d) => {
+    applyCalSession(d);
+    toast(`已采集第 ${index} 点的当前位置`);
+  }).catch((err) => toast(err.message));
+});
+
+$("calTable").addEventListener("input", () => {
+  collectCalPointsFromTable();
+  drawCalCanvas();
+});
+$("calTable").addEventListener("change", async () => {
+  try { await syncCalPoints(false); } catch (err) { toast(err.message); }
+});
+
+$("calTorqueOffBtn").addEventListener("click", async () => {
+  try {
+    const d = await api("/api/hand_eye/torque", { enabled: false });
+    toast(d.torque && d.torque.note ? d.torque.note : "已释放力矩");
+  } catch (err) { toast(err.message); }
+  poll();
+});
+$("calTorqueOnBtn").addEventListener("click", async () => {
+  try {
+    await api("/api/hand_eye/torque", { enabled: true });
+    toast("已恢复力矩");
+  } catch (err) { toast(err.message); }
+  poll();
+});
+
+$("calSolveBtn").addEventListener("click", async () => {
+  try {
+    const pts = collectCalPointsFromTable();
+    const d = await api("/api/hand_eye/solve", pts);
+    applyCalSession(d);
+    toast("单应矩阵已计算");
+  } catch (err) {
+    $("calSolveMsg").className = "he-result fail";
+    $("calSolveMsg").textContent = err.message;
+    toast(err.message);
+  }
+});
+
+$("calSaveBtn").addEventListener("click", async () => {
+  try {
+    const pts = collectCalPointsFromTable();
+    const d = await api("/api/hand_eye/save", pts);
+    applyCalSession(d);
+    toast("标定已保存，正在使用新结果");
+    poll();
+  } catch (err) { toast(err.message); }
+});
+
+function imageClickToPixel(img, ev) {
+  const rect = img.getBoundingClientRect();
+  const nw = img.naturalWidth || (lastStatus && lastStatus.camera && lastStatus.camera.width) || 640;
+  const nh = img.naturalHeight || (lastStatus && lastStatus.camera && lastStatus.camera.height) || 480;
+  const scale = Math.min(rect.width / nw, rect.height / nh);
+  const dw = nw * scale, dh = nh * scale;
+  const ox = rect.left + (rect.width - dw) / 2;
+  const oy = rect.top + (rect.height - dh) / 2;
+  const u = (ev.clientX - ox) / scale;
+  const v = (ev.clientY - oy) / scale;
+  if (u < 0 || v < 0 || u > nw || v > nh) return null;
+  return { u, v, width: nw, height: nh };
+}
+
+$("camImg").addEventListener("click", async (ev) => {
+  if (!lastStatus || !lastStatus.camera_enabled) return;
+  const pix = imageClickToPixel($("camImg"), ev);
+  if (!pix) return;
+  $("heU").value = pix.u.toFixed(1);
+  $("heV").value = pix.v.toFixed(1);
+  const box = $("camVerify");
+  try {
+    const d = await api("/api/hand_eye/test", { u: pix.u, v: pix.v, width: pix.width, height: pix.height });
+    const text = `像素 (${d.u.toFixed(1)}, ${d.v.toFixed(1)}) → X ${d.x_cm} cm, Y ${d.y_cm} cm（${d.x_mm} mm, ${d.y_mm} mm）`;
+    box.className = "he-result ok";
+    box.textContent = text;
+    $("heTestResult").className = "he-result ok";
+    $("heTestResult").textContent = text;
+    if ($("calVerify")) {
+      $("calVerify").className = "cal-verify he-result ok";
+      $("calVerify").textContent = text;
+    }
+  } catch (err) {
+    box.className = "he-result fail";
+    box.textContent = err.message;
+  }
+});
+

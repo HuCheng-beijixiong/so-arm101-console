@@ -45,6 +45,7 @@
         <div id="camMsg" class="cam-msg">摄像头未开启</div>
       </div>
       <div id="camHint" class="hint"></div>
+      <div id="camVerify" class="he-result muted small">点击画面可预览当前标定的桌面坐标</div>
       <div id="camDevice" class="muted small"></div>
     </div>
 
@@ -60,9 +61,13 @@
     <div class="card">
       <div class="card-head"><h2>九点手眼标定</h2><span id="heBadge" class="muted small">读取中…</span></div>
       <div id="heStatus" class="he-status muted small">正在读取标定状态…</div>
+      <div class="he-actions">
+        <button id="heStartBtn" type="button" class="btn small-btn primary">开始九点标定</button>
+        <button id="heResetBtn" type="button" class="btn small-btn hidden">恢复默认标定</button>
+      </div>
       <label class="field he-field">
-        <span>粘贴 calibrate_tool 结果</span>
-        <textarea id="hePaste" rows="4" spellcheck="false" placeholder="粘贴 JSON 或 key-value 文本，例如 frame_width / homography / reprojection_error_mm"></textarea>
+        <span>粘贴 calibrate_tool 结果（可选）</span>
+        <textarea id="hePaste" rows="3" spellcheck="false" placeholder="粘贴 JSON 或 key-value 文本，例如 frame_width / homography / reprojection_error_mm"></textarea>
       </label>
       <div class="he-actions">
         <button id="heImportBtn" type="button" class="btn small-btn">导入标定</button>
@@ -154,6 +159,53 @@
       <span class="spacer"></span>
       <button id="apiCancel" class="btn cancel">取消</button>
       <button id="apiSave" class="btn primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 内置九点标定 -->
+<div id="calModal" class="modal hidden">
+  <div class="modal-box cal-box">
+    <div class="api-head">
+      <h3>九点标定</h3>
+      <button id="calClose" class="icon-btn" title="关闭">✕</button>
+    </div>
+    <p class="muted small cal-desc">把 5×7（或 7×5）圆点阵放在桌面上。采集画面后自动识别 9 个点，释放力矩，用手把夹爪依次触碰 1–9 号点并采集坐标。保存后立即生效，不用重启。</p>
+    <div class="cal-layout">
+      <div class="cal-left">
+        <div class="cal-toolbar">
+          <button id="calCaptureBtn" type="button" class="btn small-btn primary">采集当前画面</button>
+          <label>列 <input id="calCols" type="number" min="3" max="15" value="5"></label>
+          <label>行 <input id="calRows" type="number" min="3" max="15" value="7"></label>
+          <button id="calDetectBtn" type="button" class="btn small-btn">自动识别圆点</button>
+        </div>
+        <div class="cal-canvas-wrap">
+          <canvas id="calCanvas" width="640" height="480"></canvas>
+          <div id="calCanvasMsg" class="cam-msg">先打开摄像头，再采集当前画面</div>
+        </div>
+        <div id="calDetectMsg" class="muted small">可点击图上的点进行调整；若自动识别失败，按 1→9 依次点击圆心。</div>
+        <div class="cal-verify muted small" id="calVerify">保存后可点击左侧实时画面，预览像素对应的桌面坐标。</div>
+      </div>
+      <div class="cal-right">
+        <div class="cal-fk">
+          <div class="muted small">当前末端（正运动学）</div>
+          <div id="calFk" class="ee-xyz">X –　Y –　Z – mm</div>
+        </div>
+        <div class="cal-torque">
+          <button id="calTorqueOffBtn" type="button" class="btn small-btn">释放力矩 / 卸力</button>
+          <button id="calTorqueOnBtn" type="button" class="btn small-btn">恢复力矩</button>
+          <span id="calTorqueState" class="muted small">力矩：保持</span>
+        </div>
+        <table class="cal-table" id="calTable">
+          <thead><tr><th>#</th><th>u</th><th>v</th><th>X mm</th><th>Y mm</th><th></th><th>误差</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="cal-actions">
+          <button id="calSolveBtn" type="button" class="btn small-btn">计算单应矩阵</button>
+          <button id="calSaveBtn" type="button" class="btn small-btn primary">保存并立即使用</button>
+        </div>
+        <div id="calSolveMsg" class="he-result muted small"></div>
+      </div>
     </div>
   </div>
 </div>

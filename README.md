@@ -43,6 +43,15 @@
 
 该链路已在真机实测跑通（v1 里程碑分支，实测重投影误差 RMS 约 `9.7 mm`）。
 
+摄像头挪动或换角度后，可在界面左侧点 **开始九点标定**，在本机重新标定并马上使用，不必再借助外部 `calibrate_tool`：
+
+1. 打开摄像头，把 5×7（或 7×5，间距约 30 mm）对称圆点阵放在桌面上，点“采集当前画面”，再点“自动识别圆点”。识别失败时可以改列/行，或按 1→9 在图上手动点圆心。
+2. 点“释放力矩 / 卸力”，用手把夹爪依次触碰图上 1–9 号点，每到一点就点该行的“采集当前位置”（也可手填 X/Y 毫米）。完成后点“恢复力矩”。
+3. 点“计算单应矩阵”，查看 RMS 和逐点误差；偏差大的点会标红，可单独重采。确认后点“保存并立即使用”，结果写入配置目录的 `hand_eye.json` 并热加载。
+4. 点击实时画面可预览该像素对应的桌面坐标。若要回到出厂默认标定，点“恢复默认标定”。
+
+仍可粘贴外部 `calibrate_tool` 结果导入。对画面里的物体，让大模型输出 `move_to_pixel`（像素 u/v）；已知桌面坐标时用 `move_to_xyz`。
+
 ### 6. 跨平台打包与测试
 - **Linux 打包**：提供 Ubuntu `.deb` 打包脚本 `packaging/build-deb.sh`。
 - **Windows 打包**：提供 PyInstaller 打包配置 `packaging/windows/`。
@@ -77,6 +86,7 @@ so-arm101-console/
 │   ├── kinematics.py         # 正/逆运动学（DLS IK）与直线轨迹规划 plan_line()
 │   ├── urdf_fk.py            # 纯 Python + NumPy 的 UrdfFK 回退后端
 │   ├── hand_eye.py           # 眼在手外九点标定与像素→桌面坐标映射
+│   ├── nine_point.py         # 内置圆点阵检测、九点选点与单应求解
 │   ├── hand_eye_default.json # 默认手眼标定参数
 │   └── robot_model/
 │       └── so101_new_calib.urdf  # SO-ARM101 机械臂 URDF 模型
@@ -84,13 +94,6 @@ so-arm101-console/
     ├── build-deb.sh          # Ubuntu .deb 打包脚本
     └── windows/              # Windows PyInstaller 打包配置
 ```
-
----
-
-## Roadmap（开发中 / 待合并）
-
-- **控制台内置中文九点标定工具**（[PR #5](https://github.com/HuCheng-beijixiong/so-arm101-console/pull/5)，已完成待合并）
-  - 无需外部 `calibrate_tool`，直接在软件内完成：拍照、OpenCV `5×7` / `7×5` 圆点板识别与点位微调、机械臂卸力/上力、实时 FK 采集 9 点坐标、求解单应矩阵与异常点高亮、保存热更新及点击画面验证。
 
 ---
 
