@@ -51,17 +51,21 @@ class HandEyeCalibration:
     image_points: list = field(default_factory=list)
     platform_points: list = field(default_factory=list)
     path: str | None = None
+    undistorted: bool = False
 
     def to_dict(self) -> dict:
         d = {
             "mapping": self.mapping,
             "unit": self.unit,
+            "undistorted": bool(self.undistorted),
+            "image_size": [int(self.frame_width), int(self.frame_height)],
             "frame_width": int(self.frame_width),
             "frame_height": int(self.frame_height),
             "homography": [[float(v) for v in row] for row in self.homography.tolist()],
             "source": self.source,
         }
         if self.reprojection_error_mm is not None:
+            d["reprojection_error"] = float(self.reprojection_error_mm)
             d["reprojection_error_mm"] = float(self.reprojection_error_mm)
         if self.image_points:
             d["image_points"] = self.image_points
@@ -141,6 +145,8 @@ class HandEyeCalibration:
             "source": self.source,
             "path": self.path,
             "n_points": min(len(self.image_points), len(self.platform_points)),
+            "undistorted": bool(self.undistorted),
+            "has_user_override": user_calibration_path().is_file(),
         }
 
 
@@ -248,6 +254,7 @@ def calibration_from_mapping(obj: dict, *, path: str | None = None) -> HandEyeCa
         image_points=list(image_points),
         platform_points=list(platform_points),
         path=path,
+        undistorted=bool(_pick(obj, "undistorted", default=False)),
     )
 
 
@@ -486,8 +493,11 @@ def calibration_status() -> dict:
             "frame_height": None,
             "resolution": None,
             "reprojection_error_mm": None,
+            "has_user_override": user_calibration_path().is_file(),
         }
-    return cal.public_status()
+    st = cal.public_status()
+    st["has_user_override"] = user_calibration_path().is_file()
+    return st
 
 
 def import_calibration(data) -> HandEyeCalibration:
@@ -498,6 +508,21 @@ def import_calibration(data) -> HandEyeCalibration:
     loaded = get_calibration()
     if loaded is None:
         raise HandEyeError(calibration_error() or "保存后重新加载失败")
+    return loaded
+
+
+def reset_calibration() -> HandEyeCalibration:
+    """删除用户 hand_eye.json，立即回到内置默认标定。"""
+    user = user_calibration_path()
+    if user.is_file():
+        try:
+            user.unlink()
+        except OSError as e:
+            raise HandEyeError(f"无法删除用户标定 {user}：{e}") from e
+    reload_calibration()
+    loaded = get_calibration()
+    if loaded is None:
+        raise HandEyeError(calibration_error() or "恢复默认标定失败")
     return loaded
 
 

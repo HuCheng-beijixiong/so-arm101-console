@@ -22,6 +22,7 @@ class BaseRobot:
         self.start_pose: dict[str, float] | None = None
         self.poses: dict[str, dict[str, float]] = {}
         self.stop_requested = False
+        self.torque_enabled = True
         # 串行化对电机总线的读写：图形前端会在运动过程中轮询关节状态
         self._io_lock = threading.RLock()
 
@@ -92,6 +93,19 @@ class BaseRobot:
         cur = self.get_state()
         return max(abs(cur[j] - self.start_pose[j]) for j in JOINTS if j != "gripper")
 
+    def torque_status(self) -> dict:
+        return {
+            "supported": False,
+            "enabled": bool(self.torque_enabled),
+            "mock": True,
+            "connected": True,
+        }
+
+    def set_torque(self, enabled: bool) -> dict:
+        """默认实现：记录状态。模拟臂没有真实力矩。"""
+        self.torque_enabled = bool(enabled)
+        return self.torque_status()
+
 
 class MockRobot(BaseRobot):
     """不接硬件：内存里模拟状态；模拟时间不真睡（fast=True）。"""
@@ -123,6 +137,19 @@ class MockRobot(BaseRobot):
         self.sim_time += s
         if not self.fast:
             time.sleep(s)
+
+    def torque_status(self) -> dict:
+        return {
+            "supported": True,
+            "enabled": bool(self.torque_enabled),
+            "mock": True,
+            "connected": True,
+            "note": "模拟机械臂没有真实力矩，开关仅作演示；采集仍使用当前正运动学坐标。",
+        }
+
+    def set_torque(self, enabled: bool) -> dict:
+        self.torque_enabled = bool(enabled)
+        return self.torque_status()
 
 
 class SO101Robot(BaseRobot):
@@ -157,4 +184,43 @@ class SO101Robot(BaseRobot):
         return {j: obs[f"{j}.pos"] for j in JOINTS}
 
     def _write(self, target):
+        if not self.torque_enabled:
+            return
         self._robot.send_action({f"{j}.pos": v for j, v in target.items()})
+
+    def torque_status(self) -> dict:
+        connected = bool(self._robot is not None and getattr(self._robot, "is_connected", False))
+        return {
+            "supported": True,
+            "enabled": bool(self.torque_enabled),
+            "mock": False,
+            "connected": connected,
+        }
+
+    def set_torque(self, enabled: bool) -> dict:
+        enabled = bool(enabled)
+        if self._robot is None or not getattr(self._robot, "is_connected", False):
+            raise RuntimeError("真机未连接，无法切换力矩")
+        bus = getattr(self._robot, "bus", None)
+        if bus is None:
+            raise RuntimeError("当前机械臂驱动没有力矩接口")
+        with self._io_lock:
+            if enabled:
+                # 先把目标位置写成当前关节角，再上力矩，避免手臂突然弹回旧目标
+                try:
+                    current = self._read()
+                    self._robot.send_action({f"{j}.pos": v for j, v in current.items()})
+                except Exception:  # noqa: BLE001
+                    pass
+                if hasattr(bus, "enable_torque"):
+                    bus.enable_torque()
+                else:
+                    raise RuntimeError("当前机械臂驱动无法恢复力矩")
+                self.torque_enabled = True
+            else:
+                if hasattr(bus, "disable_torque"):
+                    bus.disable_torque()
+                else:
+                    raise RuntimeError("当前机械臂驱动无法释放力矩")
+                self.torque_enabled = False
+        return self.torque_status()
