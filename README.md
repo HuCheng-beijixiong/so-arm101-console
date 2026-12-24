@@ -37,6 +37,13 @@ python -m harness --mock-llm # 不调用大模型，用内置假计划试玩
 
 **不要提交真实的 .env。**
 
+## 摄像头
+
+界面左侧可以开关摄像头，并用下拉框选择设备（会过滤 Linux 上不能出画面的 metadata 节点）。选择会写入 `.env` 的 `CAMERA_DEVICE` / `CAMERA_ENABLED`，重启后仍然有效。也可以手动写：
+
+- Linux：`/dev/video2`、`/dev/v4l/by-id/...` 或数字 `2`
+- Windows：数字索引，例如 `0`
+
 ## 真机模式
 
 默认是模拟机械臂，不会动真机。真机模式需要另外安装 [lerobot](https://github.com/huggingface/lerobot)（未打包进安装包），串口默认 Linux `/dev/ttyACM0`、Windows `COM3`，可用 `SO_ARM101_PORT` 覆盖。

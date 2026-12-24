@@ -5,6 +5,9 @@ let lastStatus = null;
 let renderedMsgId = 0;
 let renderedPlanKey = "";
 let camStreaming = false;
+let camSwitching = false;
+let lastCamListKey = "";
+let lastCamSelected = "";
 let modalStep = 0;
 
 async function api(path, body) {
@@ -151,11 +154,75 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function fillCameraSelect(cameras, selected) {
+  const sel = $("camSelect");
+  const key = JSON.stringify((cameras || []).map(c => [c.id, c.label]));
+  if (key === lastCamListKey && sel.options.length) {
+    if (selected && sel.value !== selected) {
+      const has = Array.from(sel.options).some(o => o.value === selected);
+      if (!has) {
+        const o = document.createElement("option");
+        o.value = selected;
+        o.textContent = selected + "（当前配置）";
+        sel.appendChild(o);
+      }
+      sel.value = selected;
+    }
+    lastCamSelected = selected || sel.value;
+    return;
+  }
+  lastCamListKey = key;
+  sel.innerHTML = "";
+  if (!cameras || !cameras.length) {
+    const o = document.createElement("option");
+    o.value = selected || "";
+    o.textContent = selected ? (selected + "（未检测到可用摄像头）") : "未检测到摄像头";
+    sel.appendChild(o);
+    lastCamSelected = o.value;
+    return;
+  }
+  let found = false;
+  for (const c of cameras) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = c.label || c.name || c.id;
+    if (c.id === selected || c.path === selected || String(c.index) === String(selected) || c.by_id === selected) {
+      o.selected = true;
+      found = true;
+    }
+    sel.appendChild(o);
+  }
+  if (!found && selected) {
+    const o = document.createElement("option");
+    o.value = selected;
+    o.textContent = selected + "（当前配置）";
+    o.selected = true;
+    sel.appendChild(o);
+  }
+  lastCamSelected = selected || sel.value;
+}
+
+async function loadCameras() {
+  try {
+    const d = await api("/api/cameras");
+    fillCameraSelect(d.cameras || [], d.selected || d.device || "");
+  } catch (err) {
+    toast("读取摄像头列表失败：" + err.message);
+  }
+}
+
 function renderCamera(st) {
   $("camToggle").checked = st.camera_enabled;
   $("camToggleLabel").textContent = st.camera_enabled ? "开" : "关";
   $("camDevice").textContent = "设备：" + (st.camera.device || "");
   const img = $("camImg"), msg = $("camMsg");
+  if (camSwitching) {
+    if (camStreaming) { img.removeAttribute("src"); camStreaming = false; }
+    msg.classList.remove("hidden");
+    msg.textContent = "正在切换摄像头…";
+    $("camHint").textContent = "";
+    return;
+  }
   if (st.camera_enabled && st.camera.ok) {
     if (!camStreaming) { img.src = "/api/camera.mjpg?t=" + Date.now(); camStreaming = true; }
     msg.classList.add("hidden");
@@ -238,6 +305,34 @@ $("camToggle").addEventListener("change", async (e) => {
   poll();
 });
 
+$("camRefresh").addEventListener("click", async () => {
+  lastCamListKey = "";
+  await loadCameras();
+  toast("已重新检测摄像头");
+});
+
+$("camSelect").addEventListener("change", async (e) => {
+  const device = e.target.value;
+  if (!device || device === lastCamSelected) return;
+  camSwitching = true;
+  camStreaming = false;
+  $("camImg").removeAttribute("src");
+  $("camMsg").classList.remove("hidden");
+  $("camMsg").textContent = "正在切换摄像头…";
+  try {
+    const d = await api("/api/camera", { device });
+    fillCameraSelect(d.cameras || [], d.selected || device);
+    toast("已切换摄像头");
+  } catch (err) {
+    toast(err.message);
+    lastCamListKey = "";
+    await loadCameras();
+  } finally {
+    camSwitching = false;
+  }
+  poll();
+});
+
 $("quitBtn").addEventListener("click", async () => {
   if (!confirm("关闭控制台？真机模式下如果手臂离开了起点，会先回到起点再断开。")) return;
   try { await api("/api/quit", {}); } catch (e) { /* ignore */ }
@@ -290,6 +385,7 @@ window.addEventListener("pagehide", () => {
 
 setInterval(poll, 400);
 poll();
+loadCameras();
 $("chatText").focus();
 
 // ---------------- API 设置 ----------------

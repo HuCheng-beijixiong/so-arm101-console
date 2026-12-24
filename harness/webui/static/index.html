@@ -33,6 +33,13 @@
         <h2>摄像头</h2>
         <label class="switch"><input type="checkbox" id="camToggle"><span></span><em id="camToggleLabel">开</em></label>
       </div>
+      <div class="cam-select-row">
+        <label class="cam-select-label" for="camSelect">选择摄像头</label>
+        <div class="cam-select-controls">
+          <select id="camSelect" title="切换预览和发给大模型的摄像头"></select>
+          <button id="camRefresh" type="button" class="btn small-btn" title="重新检测已连接的摄像头">刷新</button>
+        </div>
+      </div>
       <div class="cam-box">
         <img id="camImg" alt="摄像头画面">
         <div id="camMsg" class="cam-msg">摄像头未开启</div>

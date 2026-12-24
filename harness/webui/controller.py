@@ -16,7 +16,15 @@ import time
 import uuid
 
 from harness import api_settings
-from harness.camera import CameraError, camera_device
+from harness.camera import (
+    CameraError,
+    camera_device,
+    camera_enabled_from_env,
+    cameras_payload,
+    match_listed_camera,
+    opencv_source,
+    persist_camera_settings,
+)
 from harness.config import JOINTS, HarnessConfig
 from harness.llm_client import LLMClient, LLMError, load_dotenv
 from harness.main import log_event
@@ -84,7 +92,7 @@ class Controller:
             self.llm_error = str(e)
 
         if camera_enabled is None:
-            camera_enabled = os.environ.get("CAMERA_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+            camera_enabled = camera_enabled_from_env()
         self.camera_enabled = bool(camera_enabled)
         from harness.webui.camera_stream import CameraStream
         self.camera = CameraStream(camera_device_ or camera_device())
@@ -478,9 +486,39 @@ class Controller:
             self.llm_error = None
         return "下一条指令就会用新配置，不用重启。"
 
-    # ------------------------------------------------------------------ 摄像头开关
+    # ------------------------------------------------------------------ 摄像头开关 / 选择
+    def list_cameras(self) -> dict:
+        payload = cameras_payload()
+        payload["enabled"] = self.camera_enabled
+        payload["device"] = str(self.camera.device)
+        matched = match_listed_camera(self.camera.device, payload["cameras"])
+        payload["selected"] = matched["id"] if matched else str(self.camera.device)
+        return payload
+
+    def select_camera(self, device: str):
+        device = "" if device is None else str(device).strip()
+        if not device:
+            raise ApiError("请选择摄像头", 400)
+        try:
+            opencv_source(device)
+        except CameraError as e:
+            raise ApiError(str(e), 400) from e
+        try:
+            persist_camera_settings(device=device)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(f"保存摄像头设置失败：{e}", 500) from e
+        self.camera.switch_device(device)
+        matched = match_listed_camera(device)
+        label = matched["label"] if matched else device
+        self._add_msg("system", f"已切换摄像头：{label}")
+
     def set_camera(self, enabled: bool):
-        self.camera_enabled = bool(enabled)
+        enabled = bool(enabled)
+        self.camera_enabled = enabled
+        try:
+            persist_camera_settings(enabled=enabled)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(f"保存摄像头开关失败：{e}", 500) from e
         if enabled:
             self.camera.start()
         else:

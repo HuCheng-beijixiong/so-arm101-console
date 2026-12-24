@@ -3,6 +3,7 @@
 之前的 capture_frame_b64 每次调用都重新打开/关闭摄像头（还要丢 10 帧等曝光）。
 前端要实时预览，所以这里只打开一次，后台线程持续读帧，保存最新一帧 JPEG。
 预览（MJPEG）和发给 LLM 的图都从这一帧取，不会互相抢设备。
+切换摄像头时先停掉旧句柄再打开新设备，避免两个采集端同时占用。
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import base64
 import threading
 import time
 
-from harness.camera import CameraError, _to_index, camera_device, open_error_text
+from harness.camera import CameraError, camera_device, open_capture, open_error_text
 
 
 class CameraStream:
@@ -29,6 +30,7 @@ class CameraStream:
         self._privacy_t = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._generation = 0
 
     # ---- 生命周期 ----
     def start(self):
@@ -42,31 +44,56 @@ class CameraStream:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=3)
+            if not self._thread.is_alive():
+                self._thread = None
+
+    def switch_device(self, device: str):
+        """关掉当前设备，改用新摄像头。若原先在采集，则立刻重新打开。"""
+        was_running = bool(self._thread and self._thread.is_alive())
+        self.stop()
+        with self._lock:
+            self.device = str(device)
+            self._jpeg = None
+            self._seq += 1
+            self._mean = None
+            self._last_frame_t = 0.0
+            self._error = None
+            self._privacy = None
+            self._privacy_t = 0.0
+            self._generation += 1
+        if was_running:
+            self.start()
 
     # ---- 后台线程 ----
     def _run(self):
-        from harness.camera import _opencv_backend
+        generation = self._generation
         try:
-            cv2, backend = _opencv_backend()
+            from harness.camera import _opencv_backend
+            _opencv_backend()
         except CameraError as e:
             with self._lock:
-                self._error = str(e)
-            return
-        try:
-            idx = _to_index(self.device)
-        except CameraError as e:
-            with self._lock:
-                self._error = str(e)
+                if generation == self._generation:
+                    self._error = str(e)
             return
         while not self._stop.is_set():
-            cap = cv2.VideoCapture(idx, backend)
+            if generation != self._generation:
+                return
+            device = self.device
+            try:
+                cv2, cap = open_capture(device)
+            except CameraError as e:
+                with self._lock:
+                    if generation == self._generation:
+                        self._error = str(e)
+                        self._jpeg = None
+                self._stop.wait(2.0)
+                continue
             if not cap.isOpened():
                 cap.release()
-                cap = cv2.VideoCapture(idx)
-            if not cap.isOpened():
                 with self._lock:
-                    self._error = open_error_text(self.device)
-                    self._jpeg = None
+                    if generation == self._generation:
+                        self._error = open_error_text(device)
+                        self._jpeg = None
                 self._stop.wait(2.0)
                 continue
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
@@ -74,13 +101,14 @@ class CameraStream:
             warmup = 10  # 丢掉前几帧，等自动曝光稳定
             fails = 0
             try:
-                while not self._stop.is_set():
+                while not self._stop.is_set() and generation == self._generation:
                     ok, frame = cap.read()
                     if not ok or frame is None:
                         fails += 1
                         if fails > 30:
                             with self._lock:
-                                self._error = "读取摄像头画面失败，正在重试"
+                                if generation == self._generation:
+                                    self._error = "读取摄像头画面失败，正在重试"
                             break
                         time.sleep(0.05)
                         continue
@@ -93,6 +121,8 @@ class CameraStream:
                     if not ok:
                         continue
                     with self._lock:
+                        if generation != self._generation:
+                            break
                         self._jpeg = buf.tobytes()
                         self._seq += 1
                         self._mean = mean
@@ -100,7 +130,7 @@ class CameraStream:
                         self._error = None
             finally:
                 cap.release()
-            if not self._stop.is_set():
+            if not self._stop.is_set() and generation == self._generation:
                 self._stop.wait(1.0)
 
     # ---- 隐私开关（UVC privacy 控制，只读）----

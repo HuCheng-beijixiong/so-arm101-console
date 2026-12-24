@@ -111,6 +111,8 @@ def make_handler(app: App):
                 self._json({"app": "soarm101-console", "pid": os.getpid()})
             elif path == "/api/llm_settings":
                 self._json({"ok": True, **app.c.llm_settings()})
+            elif path == "/api/cameras":
+                self._json({"ok": True, **app.c.list_cameras()})
             elif path == "/api/camera.jpg":
                 jpeg, _ = app.c.camera.latest_jpeg()
                 if jpeg is None or not app.c.camera_enabled:
@@ -174,8 +176,13 @@ def make_handler(app: App):
                     c.switch_mode(str(body.get("mode", "")), bool(body.get("confirm")))
                     self._json({"ok": True})
                 elif path == "/api/camera":
-                    c.set_camera(bool(body.get("enabled")))
-                    self._json({"ok": True})
+                    if "device" not in body and "enabled" not in body:
+                        raise ApiError("请提供 enabled 或 device", 400)
+                    if "device" in body:
+                        c.select_camera(body.get("device"))
+                    if "enabled" in body:
+                        c.set_camera(bool(body.get("enabled")))
+                    self._json({"ok": True, **c.list_cameras()})
                 elif path == "/api/llm_settings":
                     self._json({"ok": True, **c.save_llm_settings(body)})
                 elif path == "/api/llm_test":
