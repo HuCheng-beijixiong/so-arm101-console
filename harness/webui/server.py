@@ -19,7 +19,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -115,6 +115,24 @@ def make_handler(app: App):
                 self._json({"ok": True, **app.c.list_cameras()})
             elif path == "/api/hand_eye":
                 self._json({"ok": True, **app.c.hand_eye_status()})
+            elif path == "/api/hand_eye/session":
+                self._json(app.c.calibration_session())
+            elif path == "/api/hand_eye/fk":
+                self._json({"ok": True, **app.c.live_fk_mm(), "torque": app.c.torque_status()})
+            elif path == "/api/hand_eye/capture.jpg":
+                qs = parse_qs(urlparse(self.path).query)
+                overlay = (qs.get("overlay") or ["1"])[0] not in ("0", "false", "False")
+                try:
+                    jpeg = app.c.calibration_jpeg(overlay=overlay)
+                except ApiError as e:
+                    self._json({"ok": False, "error": str(e)}, e.code)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpeg)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(jpeg)
             elif path == "/api/camera.jpg":
                 jpeg, _ = app.c.camera.latest_jpeg()
                 if jpeg is None or not app.c.camera_enabled:
@@ -181,6 +199,24 @@ def make_handler(app: App):
                     self._json(c.import_hand_eye(body))
                 elif path == "/api/hand_eye/test":
                     self._json(c.test_hand_eye(body))
+                elif path == "/api/hand_eye/capture":
+                    self._json(c.capture_calibration_frame())
+                elif path == "/api/hand_eye/detect":
+                    self._json(c.detect_calibration_grid(body))
+                elif path == "/api/hand_eye/points":
+                    self._json(c.update_calibration_points(body))
+                elif path == "/api/hand_eye/sample":
+                    self._json(c.capture_calibration_pose(body))
+                elif path == "/api/hand_eye/solve":
+                    self._json(c.solve_calibration(body))
+                elif path == "/api/hand_eye/save":
+                    self._json(c.save_calibration_session(body))
+                elif path == "/api/hand_eye/reset":
+                    self._json(c.reset_hand_eye())
+                elif path == "/api/hand_eye/torque":
+                    if "enabled" not in body:
+                        raise ApiError("请提供 enabled", 400)
+                    self._json(c.set_torque(bool(body.get("enabled"))))
                 elif path == "/api/camera":
                     if "device" not in body and "enabled" not in body:
                         raise ApiError("请提供 enabled 或 device", 400)

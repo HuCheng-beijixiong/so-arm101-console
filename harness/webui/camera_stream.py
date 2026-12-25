@@ -22,6 +22,7 @@ class CameraStream:
         self.quality = quality
         self._lock = threading.Lock()
         self._jpeg: bytes | None = None
+        self._frame = None
         self._frame_size: tuple[int, int] | None = None
         self._seq = 0
         self._mean: float | None = None
@@ -55,6 +56,7 @@ class CameraStream:
         with self._lock:
             self.device = str(device)
             self._jpeg = None
+            self._frame = None
             self._frame_size = None
             self._seq += 1
             self._mean = None
@@ -127,6 +129,7 @@ class CameraStream:
                         if generation != self._generation:
                             break
                         self._jpeg = buf.tobytes()
+                        self._frame = frame.copy()
                         self._frame_size = (fw, fh)
                         self._seq += 1
                         self._mean = mean
@@ -157,6 +160,42 @@ class CameraStream:
     def latest_jpeg(self) -> tuple[bytes | None, int]:
         with self._lock:
             return self._jpeg, self._seq
+
+    def latest_frame(self):
+        """最新一帧 BGR 图像的副本。没有画面时返回 None。"""
+        with self._lock:
+            frame = None if self._frame is None else self._frame.copy()
+            jpeg = self._jpeg
+        if frame is not None:
+            return frame
+        if not jpeg:
+            return None
+        try:
+            import cv2
+            import numpy as np
+            arr = np.frombuffer(jpeg, dtype=np.uint8)
+            decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            return decoded
+        except Exception:  # noqa: BLE001
+            return None
+
+    def inject_frame(self, frame, quality: int | None = None):
+        """测试/演示：直接写入一帧 BGR，不打开真实摄像头。"""
+        import cv2
+        img = frame
+        fh, fw = int(img.shape[0]), int(img.shape[1])
+        q = self.quality if quality is None else int(quality)
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, q])
+        if not ok:
+            raise CameraError("无法编码测试画面")
+        with self._lock:
+            self._frame = img.copy()
+            self._jpeg = buf.tobytes()
+            self._frame_size = (fw, fh)
+            self._seq += 1
+            self._mean = float(img.mean())
+            self._last_frame_t = time.time()
+            self._error = None
 
     def latest_b64(self, max_age_s: float = 2.0) -> str:
         """给 LLM 用的最新一帧（base64 JPEG）。没有可用画面时抛 CameraError。"""
