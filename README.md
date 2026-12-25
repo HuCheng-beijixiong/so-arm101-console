@@ -1,7 +1,6 @@
 # SO-ARM101 Console
 
 SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本地服务 127.0.0.1:8765，只监听本机）。
-Local desktop console for the SO-ARM101 arm. Starts in simulated-arm mode; the UI is served on 127.0.0.1 only.
 
 ## 安装包 / Installers
 
