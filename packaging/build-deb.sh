@@ -27,6 +27,7 @@ for v in 3.10 3.11 3.12 3.13 3.14; do
     --only-binary=:all: --implementation cp --python-version "$v" \
     --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 \
     --platform manylinux_2_27_x86_64 --platform manylinux_2_28_x86_64 \
+    --platform manylinux_2_31_x86_64 --platform manylinux_2_34_x86_64 \
     -d "$APP/wheels" -r "$ROOT/requirements.txt"
 done
 ls -1 "$APP/wheels"

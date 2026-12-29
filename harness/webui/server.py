@@ -2,6 +2,7 @@
 
   python -m harness.webui.server                 # 只启动后端，浏览器打开 http://127.0.0.1:8765
   python -m harness.webui.server --app           # 启动后端并打开 UI 窗口；窗口关掉后后端干净退出
+  python -m harness.desktop_app                  # 独立 PySide6 桌面窗口（推荐）
 
 安全：只监听 127.0.0.1；启动时永远是【模拟机械臂】，切真机要在界面上二次确认。
 """

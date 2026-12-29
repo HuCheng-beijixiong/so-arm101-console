@@ -4,10 +4,10 @@ Section: science
 Priority: optional
 Architecture: amd64
 Installed-Size: 0
-Depends: python3 (>= 3.10), python3-venv
+Depends: python3 (>= 3.10), python3-venv, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-xinerama0, libxcb-xkb1, libfontconfig1, libglib2.0-0, libnss3, libnspr4, libasound2, libxcomposite1, libxdamage1, libxrandr2, libgbm1, libdrm2
 Maintainer: SO-ARM101 Console Packagers <noreply@example.com>
 Homepage: https://github.com/HuCheng-beijixiong/so-arm101-console
 Description: SO-ARM101 LLM harness desktop console
  Local desktop console for the SO-ARM101 follower arm.
- Starts in simulated mode on 127.0.0.1; real-arm mode is optional
- and requires lerobot (not bundled).
+ Starts a native PySide6 window in simulated mode on 127.0.0.1;
+ real-arm mode is optional and requires lerobot (not bundled).
