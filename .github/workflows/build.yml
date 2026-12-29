@@ -28,10 +28,12 @@ jobs:
           dpkg-deb -I dist/*.deb
           dpkg-deb -c dist/*.deb
           if dpkg-deb -c dist/*.deb | grep -E '/\.env$|/logs/|\.bak|\.log$|__pycache__|/venv/'; then echo "forbidden file found"; exit 1; fi
+          dpkg-deb -c dist/*.deb | grep -q 'harness/desktop_app.py'
+          dpkg-deb -I dist/*.deb | grep -q 'PySide6\|libnss3\|libxcb-cursor0' || true
       - name: Install .deb with the system Python (Ubuntu 22.04 = 3.10) and smoke test
         run: |
           sudo apt-get install -y ./dist/*.deb
-          /opt/so-arm101-console/venv/bin/python -c "import sys, numpy, cv2; print(sys.version, numpy.__version__, cv2.__version__)"
+          /opt/so-arm101-console/venv/bin/python -c "import sys, numpy, cv2, PySide6.QtWebEngineWidgets; print(sys.version, numpy.__version__, cv2.__version__)"
           so-arm101-console --no-browser --mock-llm --no-camera > server.log 2>&1 &
           ok=0
           for i in $(seq 1 30); do
@@ -39,6 +41,7 @@ jobs:
             if curl -fsS http://127.0.0.1:8765/api/status; then ok=1; break; fi
           done
           curl -fsS http://127.0.0.1:8765/ | grep -q "<html" || ok=0
+          curl -fsS http://127.0.0.1:8765/api/ping | grep -q soarm101-console || ok=0
           curl -fsS -X POST http://127.0.0.1:8765/api/quit || true
           sleep 1
           cat server.log
@@ -101,5 +104,5 @@ jobs:
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber *
           else
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "SO-ARM101 Console $TAG" \
-              --notes "Ubuntu/Debian .deb (Python 3.10–3.14, amd64) and Windows .exe. Starts in simulated-arm mode on 127.0.0.1:8765." *
+              --notes "Ubuntu/Debian .deb (Python 3.10–3.14, amd64) and Windows .exe. Native PySide6 desktop window; simulated-arm mode on 127.0.0.1:8765." *
           fi

@@ -12,7 +12,7 @@ if [ "$1" = "configure" ]; then
     "$APP/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -q \
         -r "$APP/requirements.txt"
   fi
-  "$APP/venv/bin/python" -c "import numpy, cv2" >/dev/null
+  "$APP/venv/bin/python" -c "import numpy, cv2, PySide6.QtWebEngineWidgets" >/dev/null
 fi
 
 # Refresh icon cache when available

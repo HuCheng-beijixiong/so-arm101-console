@@ -1,21 +1,9 @@
-"""python -m harness  →  desktop console (simulated arm by default).
+"""python -m harness  →  PySide6 桌面控制台（默认模拟机械臂）。
 
-When frozen (PyInstaller), defaults to --app so double-click opens a UI window.
+无界面 / 浏览器调试请用：python -m harness.webui.server
 """
 from __future__ import annotations
 
-import sys
+from harness.desktop_app import main
 
-
-def _argv():
-    argv = list(sys.argv[1:])
-    frozen = getattr(sys, "frozen", False)
-    if frozen and "--app" not in argv and "--no-browser" not in argv:
-        # Desktop double-click: open UI. CI smoke tests pass --no-browser.
-        argv = ["--app", *argv]
-    return argv
-
-
-from harness.webui.server import main
-
-raise SystemExit(main(_argv()))
+raise SystemExit(main())

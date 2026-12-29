@@ -2,7 +2,9 @@
 # Real-arm mode additionally needs lerobot + torch (optional, lazy-imported).
 numpy>=1.24
 opencv-python-headless>=4.8
-# Optional desktop window (falls back to system browser)
-# pywebview>=4.0
+# Native desktop window: PySide6 meta-package pulls PySide6-Essentials and
+# PySide6-Addons (QtWebEngineWidgets). Default `pip install -r requirements.txt`
+# is enough; no separate Addons install is required.
+PySide6>=6.6
 # Optional Linux FK acceleration (no Windows wheels — do not require on Windows)
 # placo>=0.9.6

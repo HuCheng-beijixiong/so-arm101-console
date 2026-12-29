@@ -2,6 +2,8 @@
 
 SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本地服务 127.0.0.1:8765，只监听本机）。
 
+独立桌面窗口由 **PySide6 / Qt WebEngine** 提供，启动后不依赖 Chrome、Edge 或其它外部浏览器。
+
 ## 安装包 / Installers
 
 到本仓库的 [Releases](https://github.com/HuCheng-beijixiong/so-arm101-console/releases/latest) 下载：
@@ -13,6 +15,7 @@ SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本�
   ```
   然后在应用菜单打开 “SO-ARM101 Console”，或在终端运行 `so-arm101-console`。
   安装时会用本机的 python3 在 /opt/so-arm101-console/venv 里建运行环境（依赖包已随安装包离线附带）。
+  安装包启动的是原生桌面窗口，不会调用系统浏览器。
 - **Windows 10/11 (x64)**：`SO-ARM101-Console.exe`，双击运行（首次运行 SmartScreen 可能提示“未知发布者”，点“仍要运行”）。
 
 每个 Release 都附带 `SHA256SUMS.txt` 用于校验。
@@ -22,9 +25,29 @@ SO-ARM101 机械臂的本地桌面控制台（默认模拟机械臂模式，本�
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-python -m harness            # 打开界面
-python -m harness --mock-llm # 不调用大模型，用内置假计划试玩
+python -m harness.desktop_app              # 打开独立桌面窗口（推荐）
+python -m harness                          # 同上
+python -m harness.desktop_app --mock-llm   # 不调用大模型，用内置假计划试玩
 ```
+
+`pip install -r requirements.txt` 会安装 `PySide6`（包含 `PySide6-Addons` / `QtWebEngineWidgets`）。
+
+Linux 若窗口无法启动，请确认已安装 Qt / Chromium 常用运行库，例如：
+
+```bash
+sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libegl1 libnss3 libxcomposite1 libxdamage1 libxrandr2 libgbm1
+```
+
+### 浏览器调试模式（可选）
+
+开发时如果只想看后端、或临时用系统浏览器打开界面：
+
+```bash
+python -m harness.webui.server                 # 只启动后端，然后自行打开 http://127.0.0.1:8765
+python -m harness.webui.server --mock-llm
+```
+
+端口默认 `8765`。可用 `--http-port` 或环境变量 `SOARM_CONSOLE_PORT` 指定；若该端口已被其它程序占用，会自动改用后续空闲端口。
 
 ## API key 配置
 
