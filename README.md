@@ -55,7 +55,7 @@
 ### 6. 跨平台打包与测试
 - **Linux 打包**：提供 Ubuntu `.deb` 打包脚本 `packaging/build-deb.sh`。
 - **Windows 打包**：提供 PyInstaller 打包配置 `packaging/windows/`。
-- **自动化测试**：配置 GitHub Actions 自动化单元测试，共 **75 项单元测试**，覆盖运动学、安全校验、手眼标定映射、桌面窗口生命周期等核心模块。
+- **自动化测试**：配置 GitHub Actions 自动化单元测试，共 **89 项单元测试**，覆盖运动学、安全校验、手眼标定映射、内置九点标定、桌面窗口生命周期等核心模块。
 
 ---
 
